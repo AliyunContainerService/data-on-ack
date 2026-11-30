@@ -88,7 +88,7 @@
   animation: rise .75s .16s both;
 }
 .actions { display: flex; justify-content: center; gap: 12px; margin-top: 34px; flex-wrap: wrap; }
-.primaryButton, .secondaryButton, .darkButton {
+.primaryButton, .secondaryButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -101,8 +101,7 @@
 }
 .primaryButton { color: #fff !important; background: linear-gradient(135deg, #ff7a16, #ef5300); box-shadow: 0 14px 34px rgba(239, 83, 0, .24); }
 .secondaryButton { color: #183149 !important; border: 1px solid #ced9e6; background: rgba(255, 255, 255, .8); }
-.darkButton { color: #fff !important; border: 1px solid rgba(255,255,255,.32); background: rgba(255,255,255,.08); }
-.primaryButton:hover, .secondaryButton:hover, .darkButton:hover { transform: translateY(-2px); box-shadow: 0 18px 38px rgba(28, 66, 108, .18); }
+.primaryButton:hover, .secondaryButton:hover { transform: translateY(-2px); box-shadow: 0 18px 38px rgba(28, 66, 108, .18); }
 
 .terminal {
   width: min(850px, 100%);
@@ -150,7 +149,7 @@
 .altSection > * { width: min(1264px, 100%); margin-left: auto; margin-right: auto; }
 .sectionHead { max-width: 790px; margin: 0 auto clamp(44px, 6vw, 72px); text-align: center; }
 .sectionEyebrow { margin: 0 0 13px; color: var(--orange); font-size: 12px; font-weight: 850; letter-spacing: .2em; text-transform: uppercase; }
-.sectionHead h2, .ctaInner h2 { margin: 0; color: #0b1d33; font-size: clamp(34px, 5vw, 58px); line-height: 1.12; letter-spacing: -.04em; text-wrap: balance; }
+.sectionHead h2 { margin: 0; color: #0b1d33; font-size: clamp(34px, 5vw, 58px); line-height: 1.12; letter-spacing: -.04em; text-wrap: balance; }
 .sectionHead > p:last-child { max-width: 680px; margin: 18px auto 0; color: var(--muted); font-size: 17px; line-height: 1.75; }
 
 .rayFeature { display: grid; grid-template-columns: 1.45fr .85fr; gap: 24px; align-items: stretch; }
@@ -227,12 +226,6 @@
 .docsGrid p { color: var(--muted); line-height: 1.7; }
 .docsGrid span { color: var(--blue); font-weight: 750; }
 
-.ctaBand { position: relative; padding: 110px 24px; overflow: hidden; background: #09182a; color: #fff; text-align: center; }
-.ctaGlow { position: absolute; inset: -150px 25% auto; height: 330px; background: radial-gradient(circle, rgba(255, 106, 0, .34), transparent 67%); }
-.ctaInner { position: relative; max-width: 850px; margin: 0 auto; }
-.ctaInner h2 { color: #fff; }
-.ctaInner > p:not(.sectionEyebrow) { color: #a9bacb; font-size: 17px; }
-
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes drift { from { transform: translate3d(-3%, -2%, 0) rotate(-2deg); } to { transform: translate3d(3%, 3%, 0) rotate(3deg); } }
 
@@ -259,5 +252,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .aurora, .eyebrowRow, .heroTitle, .heroLead, .terminal { animation: none; }
-  .primaryButton, .secondaryButton, .darkButton, .consoleCard, .capabilityCard, .docsGrid a { transition: none; }
+  .primaryButton, .secondaryButton, .consoleCard, .capabilityCard, .docsGrid a { transition: none; }
 }

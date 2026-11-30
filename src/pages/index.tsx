@@ -3,7 +3,6 @@ import HomepageHeader from '../components/HomepageHeader';
 import Hero from '../components/Hero';
 import RaySection from '../components/RaySection';
 import PlatformSections from '../components/PlatformSections';
-import HomepageFooter from '../components/HomepageFooter';
 import styles from './index.module.css';
 
 export default function Home() {
@@ -17,7 +16,6 @@ export default function Home() {
         <Hero />
         <RaySection />
         <PlatformSections />
-        <HomepageFooter />
       </main>
     </Layout>
   );

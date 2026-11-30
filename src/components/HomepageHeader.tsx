@@ -6,9 +6,6 @@ const technologies = [
   'Ray',
   'Arena',
   'Fluid',
-  'Jupyter',
-  'Prometheus',
-  'Grafana',
 ];
 
 export default function HomepageHeader() {

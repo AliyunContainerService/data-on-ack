@@ -196,6 +196,18 @@ test('production build renders the branded homepage and Docusaurus routes', {tim
   assert.match(homepage, /复制 Ray 命令/);
   assert.match(homepage, /aria-live="polite"/);
 
+  const techStrip = homepage.match(/<section[^>]*aria-label="技术生态"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(techStrip, 'homepage should render the technology strip');
+  for (const technology of ['Kubernetes', '阿里云 ACK', 'Ray', 'Arena', 'Fluid']) {
+    assert.match(techStrip, new RegExp(`<li>${technology}</li>`));
+  }
+  for (const technology of ['Jupyter', 'Prometheus', 'Grafana']) {
+    assert.doesNotMatch(techStrip, new RegExp(`<li>${technology}</li>`));
+  }
+
+  assert.doesNotMatch(homepage, /准备好把 AI 平台部署到 Kubernetes 了吗/);
+  assert.doesNotMatch(homepage, /SHIP YOUR AI PLATFORM/);
+
   for (const route of [
     'build/docs/ai-suite.html',
     'build/docs/notebook.html',
