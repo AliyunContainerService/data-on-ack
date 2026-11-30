@@ -61,7 +61,7 @@ const config: Config = {
       },
       items: [
         {to: '/', label: '概览', position: 'left'},
-        {to: '/docs/ai-suite', label: 'AI 控制台', position: 'left'},
+        {to: '/docs/ai-console', label: 'AI 控制台', position: 'left'},
         {to: '/docs/notebook', label: 'Notebook 开发环境', position: 'left'},
         {to: '/docs/ray', label: 'Ray', position: 'left'},
         {
@@ -77,7 +77,7 @@ const config: Config = {
         {
           title: '文档',
           items: [
-            {label: 'AI 套件', to: '/docs/ai-suite'},
+            {label: 'AI 控制台', to: '/docs/ai-console'},
             {label: 'Notebook', to: '/docs/notebook'},
             {label: 'Ray', to: '/docs/ray'},
           ],

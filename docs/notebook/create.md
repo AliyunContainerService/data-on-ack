@@ -8,7 +8,7 @@ description: 使用 Notebook CR 创建 JupyterLab 或 Code Server 开发环境�
 
 Notebook Controller 使用 `Notebook` CR 中的 PodSpec 启动开发环境，并自动创建同名的 StatefulSet 和 ClusterIP Service。下面的两个示例统一使用 `/notebook/<namespace>/<name>/` 作为外部访问路径。
 
-> **提示**：Notebook Controller 不包含开发环境创建页面、镜像模板、资源规格预设或 PVC 创建流程。需要通过页面选择镜像、资源和存储配置时，请参考[开发控制台功能使用指南中的 Notebook 管理](../ai-suite/development-console/user-guide.md#notebook-管理)。
+> **提示**：Notebook Controller 不包含开发环境创建页面、镜像模板、资源规格预设或 PVC 创建流程。需要通过页面选择镜像、资源和存储配置时，请参考[开发控制台功能使用指南中的 Notebook 管理](../ai-console/development-console/user-guide.md#notebook-管理)。
 
 示例使用临时容器文件系统，删除 Notebook 后数据不会保留。生产环境应另外挂载 PVC。
 

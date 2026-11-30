@@ -33,7 +33,7 @@ export default function Hero() {
         </p>
 
         <div className={styles.actions}>
-          <Link className={styles.primaryButton} to="/docs/ai-suite/operations-console/deploy">
+          <Link className={styles.primaryButton} to="/docs/ai-console/operations-console/deploy">
             五分钟快速部署 <span aria-hidden="true">→</span>
           </Link>
           <a
@@ -61,7 +61,7 @@ export default function Hero() {
             </code>
           </pre>
           <p className={styles.terminalHelp}>
-            开发控制台需单独安装。<Link to="/docs/ai-suite/operations-console/deploy">查看完整部署参数 →</Link>
+            开发控制台需单独安装。<Link to="/docs/ai-console/operations-console/deploy">查看完整部署参数 →</Link>
           </p>
         </div>
 

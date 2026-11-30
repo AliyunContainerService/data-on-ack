@@ -32,7 +32,7 @@ export default function PlatformSections() {
             <div className={styles.consoleBody}>
               <h3><span>ADMIN</span> 运维控制台</h3>
               <p>用户与配额治理、GPU 资源全景、节点诊断与成本洞察，一屏尽览。</p>
-              <Link to="/docs/ai-suite/operations-console">查看功能指南 →</Link>
+              <Link to="/docs/ai-console/operations-console">查看功能指南 →</Link>
             </div>
           </article>
           <article className={styles.consoleCard}>
@@ -41,7 +41,7 @@ export default function PlatformSections() {
             <div className={styles.consoleBody}>
               <h3><span>DEV</span> 开发控制台</h3>
               <p>Notebook 秒级启动、训练任务编排、模型一键推理，专注实验本身。</p>
-              <Link to="/docs/ai-suite/development-console">查看功能指南 →</Link>
+              <Link to="/docs/ai-console/development-console">查看功能指南 →</Link>
             </div>
           </article>
         </div>
@@ -95,8 +95,8 @@ export default function PlatformSections() {
           <h2>文档，即查即用</h2>
         </header>
         <div className={styles.docsGrid}>
-          <Link to="/docs/ai-suite/operations-console"><b>运维控制台</b><p>部署、认证、配额、节点、工作负载和监控。</p><span>阅读文档 →</span></Link>
-          <Link to="/docs/ai-suite/development-console"><b>开发控制台</b><p>Notebook、训练任务、推理服务和数据集。</p><span>阅读文档 →</span></Link>
+          <Link to="/docs/ai-console/operations-console"><b>运维控制台</b><p>部署、认证、配额、节点、工作负载和监控。</p><span>阅读文档 →</span></Link>
+          <Link to="/docs/ai-console/development-console"><b>开发控制台</b><p>Notebook、训练任务、推理服务和数据集。</p><span>阅读文档 →</span></Link>
           <Link to="/docs/notebook"><b>Notebook</b><p>安装 Controller，创建并访问开发环境。</p><span>阅读文档 →</span></Link>
         </div>
       </section>

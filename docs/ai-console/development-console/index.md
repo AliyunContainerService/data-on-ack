@@ -1,7 +1,7 @@
 ---
 title: 开发控制台
 sidebar_position: 2
-slug: /ai-suite/development-console
+slug: /ai-console/development-console
 ---
 
 # 开发控制台

@@ -1,7 +1,7 @@
 ---
 title: 运维控制台
 sidebar_position: 1
-slug: /ai-suite/operations-console
+slug: /ai-console/operations-console
 ---
 
 # 运维控制台

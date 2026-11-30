@@ -8,7 +8,7 @@ description: 通过 kubectl port-forward 或 ALB Ingress 访问 JupyterLab 和 C
 
 Notebook Controller 为每个 Notebook 创建一个同名的 ClusterIP Service。本节介绍两种访问方式：本地临时访问使用 `kubectl port-forward`；需要共享入口时使用 ALB Ingress。
 
-> **提示**：Notebook Controller 不会创建 Ingress，也不提供访问入口的用户认证和 namespace 授权。需要由控制台统一代理 Notebook 流量并进行身份与权限校验时，请参考[开发控制台功能使用指南中的 Notebook 访问](../ai-suite/development-console/user-guide.md#访问-notebook)和[部署指南中的认证模式](../ai-suite/development-console/deploy.md#认证模式)。
+> **提示**：Notebook Controller 不会创建 Ingress，也不提供访问入口的用户认证和 namespace 授权。需要由控制台统一代理 Notebook 流量并进行身份与权限校验时，请参考[开发控制台功能使用指南中的 Notebook 访问](../ai-console/development-console/user-guide.md#访问-notebook)和[部署指南中的认证模式](../ai-console/development-console/deploy.md#认证模式)。
 
 以下命令假设已经按照[创建 Notebook 开发环境](./create.md)在 `notebook-demo` namespace 中创建了 `jupyter-sample` 和 `code-server-sample`。
 

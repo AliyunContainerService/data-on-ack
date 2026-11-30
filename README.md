@@ -30,17 +30,17 @@ helm install ai-dev-console charts/ack-ai-dev-console -n kube-ai \
   --set 'dev-console.console.ingress.hosts[0].paths[0]=/'
 ```
 
-详细步骤请分别参阅[运维控制台部署指南](docs/ai-suite/operations-console/deploy.md)和[开发控制台部署指南](docs/ai-suite/development-console/deploy.md)。
+详细步骤请分别参阅[运维控制台部署指南](docs/ai-console/operations-console/deploy.md)和[开发控制台部署指南](docs/ai-console/development-console/deploy.md)。
 
 ## 文档
 
 | 文档 | 说明 |
 |------|------|
-| [运维控制台部署指南](docs/ai-suite/operations-console/deploy.md) | 安装运维控制台、Grafana 并配置 Prometheus 数据源 |
-| [运维控制台功能使用指南](docs/ai-suite/operations-console/user-guide.md) | 用户、配额、节点和工作负载管理 |
-| [开发控制台部署指南](docs/ai-suite/development-console/deploy.md) | 安装开发控制台并配置认证和访问域名 |
-| [开发控制台功能使用指南](docs/ai-suite/development-console/user-guide.md) | Notebook、训练任务、模型推理和数据集管理 |
-| [运维指南](docs/ai-suite/operations-guide.md) | 升级、扩缩容、故障排查、安全加固、卸载 |
+| [运维控制台部署指南](docs/ai-console/operations-console/deploy.md) | 安装运维控制台、Grafana 并配置 Prometheus 数据源 |
+| [运维控制台功能使用指南](docs/ai-console/operations-console/user-guide.md) | 用户、配额、节点和工作负载管理 |
+| [开发控制台部署指南](docs/ai-console/development-console/deploy.md) | 安装开发控制台并配置认证和访问域名 |
+| [开发控制台功能使用指南](docs/ai-console/development-console/user-guide.md) | Notebook、训练任务、模型推理和数据集管理 |
+| [运维指南](docs/ai-console/operations-guide.md) | 升级、扩缩容、故障排查、安全加固、卸载 |
 
 ## 项目结构
 

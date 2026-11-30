@@ -8,7 +8,7 @@ description: 使用 Helm 安装 Notebook Controller，并确认 CRD 和 controll
 
 Notebook Controller 监听集群中的 `Notebook` 自定义资源，并为每个 Notebook 创建一个 StatefulSet 和一个 ClusterIP Service。
 
-> **提示**：Notebook Controller 只负责调谐 Notebook 及其工作负载，不包含可视化管理、用户认证和租户授权能力。需要这些能力时，请参考[开发控制台部署指南](../ai-suite/development-console/deploy.md)和[功能使用指南中的 Notebook 管理](../ai-suite/development-console/user-guide.md#notebook-管理)。
+> **提示**：Notebook Controller 只负责调谐 Notebook 及其工作负载，不包含可视化管理、用户认证和租户授权能力。需要这些能力时，请参考[开发控制台部署指南](../ai-console/development-console/deploy.md)和[功能使用指南中的 Notebook 管理](../ai-console/development-console/user-guide.md#notebook-管理)。
 
 ## 前提条件
 
