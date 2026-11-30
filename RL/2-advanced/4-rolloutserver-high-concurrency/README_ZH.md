@@ -2,7 +2,7 @@
 
 本文介绍如何配置 RolloutServer（kube-rl），使其支持 1 万至 5 万个 rollout 并发执行。内容涵盖分布式架构、部署拓扑、并发与配额配置、资源规划、沙箱容量准备，以及部署后的验证与监控方法。
 
-本文以下数据来自实际测试，测试条件为：单 Pod（1 个 ingress 进程 + 4 个 worker 进程），`max_concurrent_trials=10000`，Oracle agent，hostNetwork，最小化资源请求。
+本文以下数据来自实际测试，测试条件为：单 Pod（1 个 ingress 进程 + 4 个 worker 进程），`max_concurrent_trials=10000`，Oracle agent，hostNetwork，最小化资源请求；测试提交总量约 1 万。
 
 ## 分布式架构
 
@@ -22,15 +22,15 @@ Redis 是所有角色的协调中心：任务队列、配额计数、调度器 p
 提交 → ingress 准入（max_queued / rate_limit）
      → pending pool（按优先级排序）
      → leader dispatch（queue + job max_concurrent 门控）
-     → 共享任务队列 → worker 领取（领取前占坑）
+     → 共享任务队列 → worker 领取（领取前占用并发槽位）
      → 沙箱执行 → 结果归档
 ```
 
 这一架构决定了扩容方式：
 
-- 所有 worker 从同一队列领取任务，领取前占坑机制保证任务均匀分配。增加 worker 即可线性提高总并发，不存在任务亲和或迁移问题。
+- 所有 worker 从同一队列领取任务，领取前占用并发槽位的机制保证任务均匀分配。增加 worker 即可线性提高总并发，不存在任务亲和或迁移问题。
 - multi 模式下 ingress 也可以独立扩容；调度器通过 Redis lease 自动选举 leader，没有单点。
-- single 模式将上述角色集中在一个 Pod 内运行；multi 模式将 ingress 部署为 Deployment、worker 部署为 StatefulSet，独立扩缩（见"选择部署模式"）。
+- single 模式将上述角色集中在一个 Pod 内运行；multi 模式将 ingress 部署为 Deployment、worker 部署为 StatefulSet，独立扩缩（见[选择部署模式](#选择部署模式)）。
 
 ## 容量概述
 
@@ -69,7 +69,7 @@ Redis 是所有角色的协调中心：任务队列、配额计数、调度器 p
 
 ## 选择部署模式
 
-| Value | 默认值 | 说明 |
+| 配置项 | 默认值 | 说明 |
 |---|---|---|
 | `deploymentMode` | `single` | single：一个 Pod 内运行 N 个 ingress 进程和 M 个 worker 进程。multi：独立的 ingress Deployment 和 worker StatefulSet |
 | `single.ingressProcs` | 2 | 每个 Pod 的 ingress 进程数，进程间通过 SO_REUSEPORT 共享端口 |
@@ -82,7 +82,7 @@ single 模式强制 `replicaCount=1`。设置大于 1 时，Helm 渲染失败，
 
 ### 配置 single 模式（1 万并发）
 
-以下 values 已通过容量验证：
+以下 values 对应已验证的 1 万并发总容量：
 
 ```yaml
 deploymentMode: single
@@ -92,7 +92,7 @@ single:
 
 config:
   namespace: kube-rl
-  max_concurrent_trials: 10000
+  max_concurrent_trials: 2500    # 每 worker 上限；总并发 = 2500 × 4 = 1 万
   rate_limit_enabled: false
 
 resources:
@@ -166,7 +166,7 @@ batchController:
   maxConcurrentSubmissions: 100
 ```
 
-chart 默认的资源限制为 2 CPU、2 Gi，不足以支撑万级并发。按"规划内存资源"一节计算每个 Pod 的资源。
+chart 默认的资源限制为 2 CPU、2 Gi，不足以支撑万级并发。按[规划内存资源](#规划内存资源)一节计算每个 Pod 的资源。
 
 ConfigMap 变更通过 `checksum/config` 注解自动触发滚动更新。仅修改 Secret（token、redis-url）时，手动执行 `kubectl rollout restart`。
 
@@ -174,7 +174,7 @@ ConfigMap 变更通过 `checksum/config` 注解自动触发滚动更新。仅修
 
 1. 设置 `config.max_concurrent_trials` 为每个 worker 进程的目标并发数。该值同时决定执行信号量、领取槽位信号量和 k8s-exec 线程池的大小。
 2. 设置 worker 进程数（`single.workers` 或 `multi.worker.replicas`），使两者乘积等于目标总并发。
-3. 如果在 macOS 上进行本地测试，调大 OS 的 accept queue：`sudo sysctl -w kern.ipc.somaxconn=4096`。Linux 默认值 4096 已满足要求。
+3. 如果在 macOS 上本地测试，调大 OS 的 accept queue：`sudo sysctl -w kern.ipc.somaxconn=4096`。Linux 默认值 4096 已满足要求。
 
 相关配置项：
 
@@ -186,8 +186,8 @@ ConfigMap 变更通过 `checksum/config` 注解自动触发滚动更新。仅修
 | `use_async_exec` | false | 以 nohup+poll 代替 kubectl exec 长连接，减少 WebSocket 占用 |
 | `shutdown_grace_period` | 30s | 优雅停机等待时长，超时的任务重新入队 |
 | `async_status_cache_max_entries` | 5000 | 每进程内存 status 缓存上限 |
-| `pod_health_check_interval_sec` | 30s | 检测被删除的 Pod，取消卡住的 trial |
-| `pod_health_check_page_size` | 0（全量 list） | 万级 Pod 时设置分页（如 500），避免每次解析 50–100MB 响应 |
+| `pod_health_check_interval_sec` | 30s | 检测被删除的 Pod，取消阻塞的 trial |
+| `pod_health_check_page_size` | 0（全量 list） | 万级 Pod 时设置分页（如 500），避免每次解析 50~100MB 响应 |
 | `reconciler_interval_sec` | 300（chart 覆盖为 60） | 孤儿 Pod 回收间隔 |
 | `max_orphan_pod_age_sec` | 7200（chart 覆盖为 600） | 孤儿 Pod 年龄阈值 |
 | `rate_limit_enabled` | false | per-IP 限流开关 |
@@ -204,7 +204,7 @@ ConfigMap 变更通过 `checksum/config` 注解自动触发滚动更新。仅修
 
 ## 规划内存资源
 
-每个 worker 进程在 1 万并发水位下增加约 1.4 Gi 内存。按以下规则规划：
+实测总并发 1 万时（4 个 worker 均分），每个 worker 进程增加约 1.4 Gi 内存；规划时按每 worker 1.5 Gi 取整（含线程栈余量）。按以下规则规划：
 
 ```
 Pod 内存 ≥ 基线 2.5 Gi + worker 进程数 × 1.5 Gi，另留 50% 余量
@@ -227,7 +227,7 @@ max_concurrent_trials=10000
 
 ## 配置队列配额
 
-配额分两层，queue 维度和 job 维度同时生效：
+配额在 ingress 准入与调度器/worker 两处生效，并可按 queue 或 job 维度设置：
 
 | 层 | 字段 | 行为 |
 |---|---|---|
@@ -276,7 +276,7 @@ config:
 
 - 用 `max_queued` 控制 pending 深度，客户端分批提交。
 - 按业务拆分多个 queue，分散单队列深度。
-- 调大 `scheduler_tick_interval_sec`（如 2–5s）可以降低 Redis 负载，但不提高吞吐。dispatch 没有每 tick 批量上限。
+- 调大 `scheduler_tick_interval_sec`（如 2~5s）可以降低 Redis 负载，但不提高吞吐。dispatch 没有每 tick 批量上限。
 
 ## 配置 Redis
 
@@ -293,11 +293,11 @@ redis:
 
 客户端使用 `redis.asyncio`，带超时重试和断连重连。`redis_socket_timeout` 和 `redis_socket_connect_timeout` 默认 5s，`redis_health_check_interval` 默认 30s。
 
-数万规模时，独立部署 external Redis（主从或集群版），监控连接数与内存。pending pool 中每个 run 保存一条完整提交消息（meta HASH），数万 queued 时关注 Redis 内存水位。
+数万规模时，独立部署 external Redis（主从或集群版），监控连接数与内存。pending pool 中每个 run 保存一条完整提交消息（meta HASH），数万 queued 时关注 Redis 内存使用量。
 
 ## 配置存储
 
-| 配置 | 说明 |
+| 配置项 | 说明 |
 |---|---|
 | `persistence.nas`（RWX） | 热卷：run store、活跃任务归档、trial 输出。使用 NAS/CPFS，按峰值并发 × 保留期规划容量 |
 | `persistence.archive.existingClaim` | OSS 静态 PVC，映射到 `config.archive_dir`。完成的 trial 写入单个 `{run_id}.tar.gz` 和 `{run_id}.trajectory.json`。数万轨迹场景启用该配置，否则 run store 持续增长。OSS CSI 不支持动态供给，PVC 需预先创建 |
@@ -393,18 +393,18 @@ curl -s $SERVER/debug/memory              # ingress RSS 与线程数
 curl -s $SERVER/metrics                   # Prometheus 指标（rollout_server_* 前缀）
 curl -s $SERVER/api/v1/scheduler          # leader、pending 深度、inflight
 curl -s $SERVER/api/v1/quotas             # 各队列 queued/active
-kubectl top pod -n kube-rl                # Pod 内存水位
+kubectl top pod -n kube-rl                # Pod 内存使用量
 kubectl get pods -n kube-rl | awk '{print $3}' | sort | uniq -c   # trial Pod phase 分布
 ```
 
-关注以下告警水位：
+关注以下告警指标：
 
 | 指标 | 阈值 | 含义 |
 |---|---|---|
 | `loop_lag` p50 | > 100ms | event loop 被同步工作阻塞 |
 | Pod 内存使用率 | > 70% | 接近 OOM 风险区 |
 | restartCount | > 0 | 发生过 OOM 或崩溃 |
-| pending 深度 | 持续逼近 `max_queued` | 提交速率超过消化能力 |
+| pending 深度 | 持续逼近 `max_queued` | 提交速率超过处理能力 |
 
 ## 故障排查
 
@@ -417,23 +417,23 @@ kubectl get pods -n kube-rl | awk '{print $3}' | sort | uniq -c   # trial Pod ph
 | 429 | `max_queued` 已满或触发限流 | 响应体区分两者；调整限制或降低提交速率 |
 | Pod 大量 Pending/Unschedulable | 节点资源、maxPods 或 CNI 限制 | 资源 override、maxPods=1000、hostNetwork |
 | E2B claim 超时 | SandboxSet replicas 不足 | `kubectl scale sandboxset` |
-| OOM 重启 | 内存配置不足 | 按"规划内存资源"一节调整 limits |
+| OOM 重启 | 内存配置不足 | 按[规划内存资源](#规划内存资源)一节调整 limits |
 | 重启后结果丢失 | `persistence.enabled: false` | 启用 RWX 持久化 |
 | 调度延迟随 queued 数上涨 | leader 每 tick 的 O(N) 开销 | 控制深度、拆分队列、分批提交 |
 
 ## 已知限制
 
-以下限制在当前版本中无法通过配置消除，规划容量时需要了解其表现和缓解方法。
+以下限制无法完全避免，需通过容量规划或配置缓解。下文说明各限制的表现和缓解方法。
 
 ### 调度开销随排队深度增长
 
 leader 每个 tick（默认 1 秒）全量扫描 pending pool，并对每个 run 发起一次 Redis 查询。3 万个 run 排队时，约等于每秒 3 万次串行 Redis 往返，dispatch 延迟随排队深度明显上升。调大 `scheduler_tick_interval_sec` 只能降低扫描频率，不能减少单次扫描的开销。
 
-缓解方法：用 `max_queued` 控制 pending 深度；按业务拆分多个 queue；客户端分批提交，避免一次性灌入数万个请求。
+缓解方法：用 `max_queued` 控制 pending 深度；按业务拆分多个 queue；客户端分批提交，避免一次性提交数万个请求。
 
 ### NAS 元数据 I/O 放大
 
-每个 running run 每 30 秒写一次心跳文件（1 万 running 约 333 次写/秒）；ingress 对账循环每 60 秒逐 run 读取状态文件，数万 queued 即数万次读/分钟；每个进程启动时还会全量扫描 run store。这些小文件操作集中压在 NAS 元数据性能上：NAS 延迟高时，心跳和状态查询变慢，可能进一步导致 run 被误判超时。
+每个 running run 每 30 秒写一次心跳文件（1 万 running 约 333 次写/秒）；ingress 对账循环每 60 秒逐 run 读取状态文件，数万 queued 即数万次读/分钟；每个进程启动时还会全量扫描 run store。这些小文件操作集中消耗 NAS 元数据性能：NAS 延迟高时，心跳和状态查询变慢，可能进一步导致 run 被误判超时。
 
 缓解方法：选择低延迟 NAS/CPFS 作为热卷；启用归档卷，将完成后的轨迹移到 OSS；避免冷数据长期留在热卷。
 
@@ -457,6 +457,6 @@ single 模式的 sidecar Redis 数据存放在 emptyDir 中，Pod 删除即丢�
 
 ### 批量提交的默认节流
 
-两个默认节流点容易被忽略：`rate_limit_submit` 限制单 IP 每分钟提交 10 次；`batchController.maxConcurrentSubmissions` 默认并发 10。灌入数万任务时，这两处会导致提交被 429 拒绝或进度缓慢。
+两个默认节流点容易被忽略：`rate_limit_submit` 限制单 IP 每分钟提交 10 次；`batchController.maxConcurrentSubmissions` 默认并发 10。提交数万任务时，这两处会导致提交被 429 拒绝或进度缓慢。
 
 缓解方法：调大 `rate_limit_submit` 或设置 `rate_limit_enabled: false`；调大 `maxConcurrentSubmissions`。

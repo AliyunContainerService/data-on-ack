@@ -2,7 +2,7 @@
 
 This guide describes how to configure RolloutServer (kube-rl) to run 10,000 to 50,000 rollouts concurrently. It covers the distributed architecture, deployment topology, concurrency and quota configuration, resource planning, sandbox capacity preparation, and post-deployment verification and monitoring.
 
-The figures below come from actual tests under the following conditions: a single Pod (1 ingress process + 4 worker processes), `max_concurrent_trials=10000`, Oracle agent, hostNetwork, and minimized resource requests.
+The figures below come from actual tests under the following conditions: a single Pod (1 ingress process + 4 worker processes), `max_concurrent_trials=10000`, Oracle agent, hostNetwork, and minimized resource requests; total submissions during the test were about 10,000.
 
 ## Distributed Architecture
 
@@ -30,7 +30,7 @@ This architecture determines how you scale:
 
 - All workers claim from the same queue, and the reserve-before-claim mechanism keeps distribution even. Adding workers raises total concurrency linearly; there is no task affinity or migration problem.
 - In multi mode, ingress can also scale independently; the scheduler elects a leader automatically through the Redis lease, with no single point.
-- Single mode packs the roles into one Pod; multi mode deploys ingress as a Deployment and workers as a StatefulSet, scaled independently (see "Choose a Deployment Mode").
+- Single mode packs the roles into one Pod; multi mode deploys ingress as a Deployment and workers as a StatefulSet, scaled independently (see [Choose a Deployment Mode](#choose-a-deployment-mode)).
 
 ## Capacity Overview
 
@@ -69,7 +69,7 @@ Before you start, confirm:
 
 ## Choose a Deployment Mode
 
-| Value | Default | Description |
+| Setting | Default | Description |
 |---|---|---|
 | `deploymentMode` | `single` | single: N ingress processes + M worker processes in one Pod. multi: separate ingress Deployment and worker StatefulSet |
 | `single.ingressProcs` | 2 | Ingress processes per Pod, sharing the port via SO_REUSEPORT |
@@ -82,7 +82,7 @@ Single mode enforces `replicaCount=1`. Setting it higher fails Helm rendering be
 
 ### Configure single mode (10,000 concurrent)
 
-These values are capacity-verified:
+These values correspond to the verified 10,000-total-concurrency capacity:
 
 ```yaml
 deploymentMode: single
@@ -92,7 +92,7 @@ single:
 
 config:
   namespace: kube-rl
-  max_concurrent_trials: 10000
+  max_concurrent_trials: 2500    # per-worker ceiling; total = 2500 × 4 = 10,000
   rate_limit_enabled: false
 
 resources:
@@ -166,7 +166,7 @@ batchController:
   maxConcurrentSubmissions: 100
 ```
 
-The chart's default resource limits (2 CPU / 2 Gi) cannot sustain tens of thousands of concurrent rollouts. Size each Pod per "Plan Memory Resources".
+The chart's default resource limits (2 CPU / 2 Gi) cannot sustain tens of thousands of concurrent rollouts. Size each Pod per [Plan Memory Resources](#plan-memory-resources).
 
 ConfigMap changes roll Pods automatically via the `checksum/config` annotation. Secret-only changes (tokens, redis-url) require a manual `kubectl rollout restart`.
 
@@ -204,7 +204,7 @@ The following limits are hard-coded. Account for them when planning capacity:
 
 ## Plan Memory Resources
 
-Each worker process adds roughly 1.4 Gi at the 10,000-concurrency watermark. Plan with:
+At 10,000 total concurrent rollouts (spread evenly over 4 workers), each worker process added about 1.4 Gi in tests. Plan with 1.5 Gi per worker (rounded up, including thread-stack headroom):
 
 ```
 Pod memory ≥ baseline 2.5 Gi + worker processes × 1.5 Gi, plus 50% headroom
@@ -227,7 +227,7 @@ Each worker holds ~293 threads (k8s-exec 256, io-aux 16, tar 6, gRPC 12, etc.). 
 
 ## Configure Queue Quotas
 
-Quota has two layers; queue and job dimensions apply together:
+Quota applies at two points — ingress admission and scheduler/worker — and can be set per queue or per job:
 
 | Layer | Field | Behavior |
 |---|---|---|
@@ -417,13 +417,13 @@ Triage in the order quota → workers → sandbox pod → task:
 | 429 | `max_queued` full or rate limit hit | The response body distinguishes them; adjust limits or slow the client |
 | Many Pods Pending/Unschedulable | Node resources, maxPods, or CNI | Resource overrides, maxPods=1000, hostNetwork |
 | E2B claim timeout | Insufficient SandboxSet replicas | `kubectl scale sandboxset` |
-| OOM restarts | Undersized memory | Adjust limits per "Plan Memory Resources" |
+| OOM restarts | Undersized memory | Adjust limits per [Plan Memory Resources](#plan-memory-resources) |
 | Results lost after restart | `persistence.enabled: false` | Enable RWX persistence |
 | Dispatch latency grows with queued count | Leader O(N) tick | Cap depth, split queues, batch submissions |
 
 ## Known Limitations
 
-These limitations cannot be removed by configuration in the current version. Understand their behavior and mitigations when planning capacity.
+These limitations cannot be fully avoided; mitigate them through capacity planning or configuration. Each item below describes its behavior and mitigation.
 
 ### Dispatch overhead grows with queue depth
 

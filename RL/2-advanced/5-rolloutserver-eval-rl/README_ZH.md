@@ -1,6 +1,6 @@
 # RolloutServer同时支持Evaluation和ReinforceLearning
 
-本文介绍如何让一个 RolloutServer 同时服务 Evaluation（评测）和 Reinforcement Learning（强化学习，下称 RL）两类 rollout。核心原则：模型端点和凭据按请求配置，供应商 Secret 只在 Server 部署时注入，沙箱与容量通过 queue 隔离。
+本文介绍如何让一个 RolloutServer 同时服务 Evaluation（评测）和 Reinforcement Learning（强化学习，下称 RL）两类 rollout。核心原则：模型端点和凭据按请求配置，供应商 Secret 只在 server 部署时注入，沙箱与容量通过 queue 隔离。
 
 ## 概述
 
@@ -8,16 +8,16 @@
 
 | 配置 | RL rollout | Evaluation rollout |
 |---|---|---|
-| 模型端点 | verl 的 rollout proxy，通常每轮动态传入 | 供应商 API |
-| 模型凭据 | proxy 的鉴权信息 | Server 中 Secret 注入的 key |
-| Sandbox | 可共用，也可通过 queue/backend 分开 | 同左 |
+| 模型端点 | verl 的 rollout proxy，每轮动态传入 | 供应商 API |
+| 模型凭据 | proxy 的鉴权信息 | server 中 Secret 注入的 key |
+| 沙箱 | 可共用，也可通过 queue/backend 分开 | 可共用，也可通过 queue/backend 分开 |
 | 轨迹 | 必须经过 RL proxy，采集 token/logprob | 普通评测轨迹即可 |
 
 工作机制：
 
-- 请求中的 `agent.kwargs.extra_env` 在 worker 进程内转换为每条 trial 的 agent 环境变量。该机制对所有 agent 通用，不限于某个 agent。
+- 请求中的 `agent.kwargs.extra_env` 在 worker 进程内转换为每条 trial 的 agent 环境变量。该机制对所有 agent 通用。
 - 值中的 `${变量名}` 由 server 在构造 agent 时从 worker 进程环境解析。请求体中只出现变量引用，真实 key 不出现在请求中，也不落盘。
-- `queue` 只负责沙箱后端路由与配额，不参与模型凭据选择。模型选择完全由请求字段完成。
+- `queue` 只负责沙箱后端路由与配额，不参与模型端点和凭据选择。模型选择完全由请求字段完成。
 
 ## Backend 与 Queue 机制
 
@@ -35,7 +35,7 @@ Backend 与 Queue 是 RolloutServer 的两个核心抽象：Backend 封装沙箱
 
 按隔离程度，双模式有两种配置方式。
 
-### 方式 A：共用 backend，独立 queue
+### 方式 A：共用 backend
 
 评测与 RL 共用同一沙箱后端，通过 queue 配额隔离容量。适用于两类流量运行在同一集群的场景：
 
@@ -88,6 +88,8 @@ config:
 
 两种方式下，请求都通过 `queue` 字段选择用途：`"queue": "rl"` 或 `"queue": "evaluation"`。模型端点和凭据仍由请求中的 `extra_env` 按请求配置，与 queue 无关。
 
+> **注意**：配额取值需与 backend 的沙箱容量匹配：`max_concurrent` 的上限受集群节点资源、节点 Pod 上限（maxPods）或 sandbox 池大小约束。设置过高会导致沙箱资源耗尽、trial 长期排队或创建失败；设置过低则吞吐不足，RL 采样等待变长。估算方法：先按单个 trial 的资源请求与节点可用资源算出集群可承载的沙箱总数，再结合目标并发与排队容忍度分配各 queue 的 `max_concurrent` 与 `max_queued`；上线前用阶梯压测验证。
+
 ## 注入供应商 Secret
 
 使用独立变量名注入供应商 key，避免将其设为所有请求的默认值：
@@ -107,8 +109,8 @@ extraEnv:
 说明：
 
 - chart 的 `extraEnv` 按原生 EnvVar 渲染，支持 `valueFrom.secretKeyRef`，注入到单体 server、multi 模式的 ingress/worker、viewer 所有角色。batchController 使用独立键 `batchController.extraEnv`。chart 没有 `extraEnvFrom` 这个 value。
-- 使用独立变量名的原因：agent 的凭据解析按"请求 `extra_env` 优先、server 进程 `os.environ` 兜底"逐键回退。如果将 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 直接放入 Server 全局环境，未显式配置的请求（包括 RL 请求）会继承这套供应商默认值，评测配置会泄漏进 RL 轨迹。使用 `EVAL_PROVIDER_API_KEY` 这类独立名后，只有显式引用它的评测请求会用到该 key。
-- 该机制不会把整个 server 环境灌进沙箱：沙箱 exec 只收到显式合并后的 env。继承是"agent 按候选变量名逐个回退读取"的效果。
+- 使用独立变量名的原因：agent 的凭据解析按“请求 `extra_env` 优先、server 进程 `os.environ` 兜底”逐键回退。如果将 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 直接放入 server 全局环境，未显式配置的请求（包括 RL 请求）会继承这套供应商默认值，评测配置会泄漏进 RL 轨迹。使用 `EVAL_PROVIDER_API_KEY` 这类独立名后，只有显式引用它的评测请求会用到该 key。
+- 该机制不会将整个 server 环境注入沙箱：沙箱 exec 只收到显式合并后的 env。继承是“agent 按候选变量名逐个回退读取”的效果。
 
 ## 提交 Evaluation rollout
 
@@ -129,8 +131,6 @@ extraEnv:
   }
 }
 ```
-
-请求里只传变量引用，不传真实 key。
 
 `extra_env` 与 `${VAR}` 的精确语义：
 
@@ -171,13 +171,13 @@ RL 的其他 session、采样参数继续由 recipe 填写。
 
 `llm_proxy_url` 字段仍按 recipe 约定传入（SDK/slime hook 会透传），用于标识本条 rollout 的 proxy 归属。
 
-token/logprob 采集：`rollout_details`（token_ids/logprobs）由 server 的 LLM 调用层产出。目前只有部分 agent（如 `terminus-2`，需开启 `collect_rollout_details`）会填充该字段；mini-swe-agent、claude-code 等 CLI 类 agent 不产出 `rollout_details`。RL 需要 token 级数据时，选用支持采集的 agent，或由 verl proxy 侧自行记录。"轨迹必须经过 RL proxy"这一约束不变。
+token/logprob 采集：`rollout_details`（token_ids/logprobs）由 server 的 LLM 调用层产出。目前支持采集的 agent 为 `terminus-2`（需开启 `collect_rollout_details`）；mini-swe-agent、claude-code 等 CLI 类 agent 不产出 `rollout_details`。选用其他 agent 时，先试跑一条 rollout 并检查结果中是否包含 rollout_details 字段。RL 需要 token 级数据时，选用支持采集的 agent，或由 verl proxy 侧自行记录。“轨迹必须经过 RL proxy”这一约束不变。
 
 ## 迁移现有部署
 
-如果当前部署把供应商 `OPENAI_API_KEY` 和 `OPENAI_BASE_URL` 放在 Server 全局环境中（适合纯评测场景），按以下步骤迁移到双模式：
+如果当前部署把供应商 `OPENAI_API_KEY` 和 `OPENAI_BASE_URL` 放在 server 全局环境中（适合纯评测场景），按以下步骤迁移到双模式：
 
-1. 从 Server 全局环境移除 `OPENAI_API_KEY` / `OPENAI_BASE_URL`，改为 `EVAL_PROVIDER_API_KEY`（Secret `secretKeyRef` 注入，见"注入供应商 Secret"）。
+1. 从 server 全局环境移除 `OPENAI_API_KEY` / `OPENAI_BASE_URL`，改为 `EVAL_PROVIDER_API_KEY`（Secret `secretKeyRef` 注入，见"注入供应商 Secret"）。
 2. 评测请求显式携带 `extra_env`：端点 + `${EVAL_PROVIDER_API_KEY}` 引用。
 3. RL 请求显式携带 `extra_env` 指向 verl proxy，不依赖 `llm_proxy_url` 改写端点。
 4. 检查 `config.env_profiles` 中没有模型凭据。
@@ -189,10 +189,10 @@ token/logprob 采集：`rollout_details`（token_ids/logprobs）由 server 的 L
 
 ## 验证双模式运行
 
-上线双模式前，按以下最小矩阵执行联合验证：
+上线双模式前，按以下步骤执行联合验证：
 
 1. 提交一条 evaluation rollout（`queue=evaluation`，供应商端点）。确认状态 completed、reward 正常、轨迹中不含 proxy 地址。
 2. 提交一条 RL rollout（`queue=rl`，proxy 端点）。确认状态 completed，且 verl proxy 侧可见对应流量。
-3. 两类请求并发混跑（各不少于 50 条）。确认互不串端点：评测轨迹不含 proxy 地址，RL 轨迹不含供应商地址；两个队列的配额各自独立计数。
-4. 提交一条不带 `extra_env` 的请求。确认其不再继承供应商默认值：改造后应因缺凭据而失败或走 agent 自身默认，而不是打到供应商。
+3. 两类请求并发混合运行（各不少于 50 条）。确认端点互不混用：评测轨迹不含 proxy 地址，RL 轨迹不含供应商地址；两个队列的配额各自独立计数。
+4. 提交一条不带 `extra_env` 的请求。确认其不再继承供应商默认值：改造后应因缺少模型凭据而失败（错误信息提示缺少 OPENAI_API_KEY），而不是访问供应商端点。
 5. 引用一个未注入的变量（如 `${NOT_INJECTED}`）。确认 trial 以 `ValueError` 失败（fail-fast）。
