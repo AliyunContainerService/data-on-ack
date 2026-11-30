@@ -12,10 +12,10 @@ async function readJson(relativePath) {
 
 async function importFromRoot(relativePath) {
   const moduleUrl = new URL(relativePath, root).href;
-  const script = `(async () => { const loaded = await import(${JSON.stringify(moduleUrl)}); const value = loaded.default?.default ?? loaded.default; process.stdout.write(JSON.stringify(value)); })()`;
+  const script = '(async () => { const loaded = await import(process.argv[1]); const value = loaded.default?.default ?? loaded.default; process.stdout.write(JSON.stringify(value)); })()';
   const output = execFileSync(
     fileURLToPath(new URL('node_modules/.bin/tsx', root)),
-    ['--eval', script],
+    ['--eval', script, moduleUrl],
     {cwd: root, encoding: 'utf8'},
   );
   return {default: JSON.parse(output)};
