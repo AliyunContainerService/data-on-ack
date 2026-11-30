@@ -25,9 +25,11 @@ export default function Hero() {
         </div>
 
         <p className={styles.kicker}>DATA / AI ON ACK</p>
-        <h1 className={styles.heroTitle}>云原生 AI/ML 平台，为规模化而生</h1>
+        <h1 className={styles.heroTitle}>
+          可<span className={styles.heroAccent}>自由定制</span>的<br />云原生<span className={styles.heroLatin}>AI</span>与数据平台
+        </h1>
         <p className={styles.heroLead}>
-          为数据科学家与算法工程师提供模型开发、分布式训练、推理服务与集群运维的完整闭环。
+          以ACK为底座的AI与数据平台：<br />开源开放、按需组合原子能力、定制适合你自身业务的平台化能力
         </p>
 
         <div className={styles.actions}>

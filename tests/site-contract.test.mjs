@@ -206,7 +206,8 @@ test('production build renders the branded homepage and Docusaurus routes', {tim
 
   const homepage = await readFile(new URL('build/index.html', root), 'utf8');
   for (const copy of [
-    '云原生 AI/ML 平台，为规模化而生',
+    '以ACK为底座的AI与数据平台：',
+    '开源开放、按需组合原子能力、定制适合你自身业务的平台化能力',
     '把 Ray 算力，稳稳跑在生产级 ACK 上',
     '一套平台，双重视角',
     '从开发到上线，全链路覆盖',
@@ -215,6 +216,16 @@ test('production build renders the branded homepage and Docusaurus routes', {tim
   ]) {
     assert.match(homepage, new RegExp(copy));
   }
+  assert.match(
+    homepage,
+    /<h1[^>]*>可<span[^>]*>自由定制<\/span>的<br>云原生<span[^>]*>AI<\/span>与数据平台<\/h1>/,
+    'the Hero heading should use a deliberate, balanced line break',
+  );
+  assert.match(
+    homepage,
+    /<p[^>]*>以ACK为底座的AI与数据平台：<br>开源开放、按需组合原子能力、定制适合你自身业务的平台化能力<\/p>/,
+    'the Hero lead should break at its semantic clause boundary',
+  );
   assert.match(homepage, /href="\/data-on-ack\/docs\/ai-suite\/operations-console\/deploy"/);
   assert.doesNotMatch(homepage, /href="\/data-on-ack\/docs\/intro"/);
   assert.match(homepage, /href="\/data-on-ack\/docs\/ray"/);

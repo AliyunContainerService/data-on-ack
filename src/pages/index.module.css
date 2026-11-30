@@ -74,11 +74,12 @@
   font-size: clamp(44px, 7vw, 82px);
   line-height: 1.03;
   letter-spacing: -.055em;
-  font-weight: 850;
+  font-weight: 750;
   text-wrap: balance;
   animation: rise .75s .08s both;
 }
-.heroTitle::first-letter { color: var(--orange); }
+.heroAccent { color: var(--orange); }
+.heroLatin { font-weight: 600; }
 .heroLead {
   max-width: 760px;
   margin: 28px auto 0;
