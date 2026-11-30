@@ -61,8 +61,8 @@ const config: Config = {
       },
       items: [
         {to: '/', label: '概览', position: 'left'},
-        {to: '/docs/ai-suite', label: 'AI 套件', position: 'left'},
-        {to: '/docs/notebook', label: 'Notebook', position: 'left'},
+        {to: '/docs/ai-suite', label: 'AI 控制台', position: 'left'},
+        {to: '/docs/notebook', label: 'Notebook 开发环境', position: 'left'},
         {to: '/docs/ray', label: 'Ray', position: 'left'},
         {
           href: 'https://github.com/AliyunContainerService/data-on-ack',

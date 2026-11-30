@@ -88,8 +88,8 @@ test('Docusaurus config targets the project GitHub Pages URL', async () => {
     .filter((item) => item.to?.startsWith('/docs/'))
     .map(({to, label}) => ({to, label}));
   assert.deepEqual(internalNavLinks, [
-    {to: '/docs/ai-suite', label: 'AI 套件'},
-    {to: '/docs/notebook', label: 'Notebook'},
+    {to: '/docs/ai-suite', label: 'AI 控制台'},
+    {to: '/docs/notebook', label: 'Notebook 开发环境'},
     {to: '/docs/ray', label: 'Ray'},
   ]);
   assert.equal(
