@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir "py-data-juicer==1.6.0"
 RUN pip install --no-cache-dir "ray[data,default]==2.56.0"
 RUN pip install --no-cache-dir --force-reinstall "setuptools==69.5.1"
 
-# Verify at build time that the PyTorch binary includes Blackwell (sm_120) support.
+# Verify at build time that the PyTorch binary includes sm_120 support.
 RUN python -c 'import torch; archs = torch._C._cuda_getArchFlags().split(); assert torch.version.cuda == "12.8", torch.version.cuda; assert "sm_120" in archs, archs'
 
 RUN git clone --depth 1 https://github.com/ThunderVVV/HaWoR.git /root/.cache/data_juicer/assets/HaWoR
@@ -65,7 +65,6 @@ RUN pip install --no-cache-dir \
 
 # Clone MegaSAM and patch source code:
 #   - replace .type() with .scalar_type() for newer PyTorch
-#   - add L20 (8.9), H20 (9.0), and Blackwell (12.0) CUDA architecture support
 RUN git clone --recursive https://github.com/mega-sam/mega-sam.git /root/.cache/data_juicer/assets/mega-sam \
     && cd /root/.cache/data_juicer/assets/mega-sam \
     && sed -i 's/\.type()/\.scalar_type()/g' \

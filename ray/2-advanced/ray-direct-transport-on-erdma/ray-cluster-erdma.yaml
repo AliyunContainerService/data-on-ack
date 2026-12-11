@@ -43,8 +43,9 @@ spec:
         hostNetwork: true
         hostIPC: true
         dnsPolicy: ClusterFirstWithHostNet
-        # Add a nodeSelector here to target your eRDMA-capable GPU nodes, e.g.
-        #   aliyun.accelerator/nvidia_name: NVIDIA-A800-80GB-SXM
+        # Add a nodeSelector here to target your eRDMA-capable GPU nodes,
+        # using a label that you have attached to those nodes, e.g.
+        #   <your-node-label>: <value>
         containers:
         - name: ray-worker
           image: <your-registry>/ray-llm:2.57.0-py312-cu130-erdma

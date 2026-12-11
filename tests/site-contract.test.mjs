@@ -214,7 +214,6 @@ test('production build renders the branded homepage and Docusaurus routes', {tim
     '一套平台，双重视角',
     '从开发到上线，全链路覆盖',
     '架构，一目了然',
-    '文档，即查即用',
   ]) {
     assert.match(homepage, new RegExp(copy));
   }
@@ -239,6 +238,8 @@ test('production build renders the branded homepage and Docusaurus routes', {tim
   assert.match(homepage, /复制 Helm 安装命令/);
   assert.match(homepage, /复制 Ray 命令/);
   assert.match(homepage, /aria-live="polite"/);
+  assert.doesNotMatch(homepage, /文档，即查即用/, 'the documentation section should no longer render on the homepage');
+  assert.doesNotMatch(homepage, /id="docs"/, 'the #docs anchor section should no longer render on the homepage');
 
   const techStrip = homepage.match(/<section[^>]*aria-label="技术生态"[\s\S]*?<\/section>/)?.[0];
   assert.ok(techStrip, 'homepage should render the technology strip');

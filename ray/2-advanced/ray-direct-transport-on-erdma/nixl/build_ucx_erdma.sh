@@ -41,7 +41,7 @@ patch -p1 --fuzz=5 < ucx-for-erdma.patch
 # Release tarballs ship a configure script; git tarballs do not.
 [ -x ./configure ] || ./autogen.sh
 
-# GDA-KI needs NVIDIA DOCA GPUNetIO headers that are not installed here; the
+# GDA-KI needs DOCA GPUNetIO headers that are not installed here; the
 # __has_include() guard in uct_device_impl.h picks the header up from the
 # source tree and then fails, so hide it.
 [ -f src/uct/ib/mlx5/gdaki/gdaki.cuh ] && \
