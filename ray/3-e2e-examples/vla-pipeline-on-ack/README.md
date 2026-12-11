@@ -1,54 +1,56 @@
-# VLA Pipeline Demo
+# Build a VLA training dataset with Ray on ACK
 
-# Introduction
+## Background
 
-Autonomous robot operation in physical environments requires not only environmental perception, but also a complete closed loop that covers task-goal understanding, environment-state prediction, and action execution. Compared with digital environments, the physical world involves greater uncertainty. Occlusion, lighting changes, object deformation, and camera motion can cause the same operation to produce different observations and state transitions. Vision-Language-Action (VLA) models are designed to address these challenges. Their training data is typically organized into action clips and augmented with signals such as 3D hand states, camera trajectories, and natural-language instructions.
+Autonomous operation in physical environments takes more than environmental perception. It needs a closed loop that covers task-goal understanding, environment-state prediction, and action execution. Compared with digital environments, the physical world is far less predictable: occlusion, lighting changes, object deformation, and camera motion can make the same operation produce different observations and state transitions. Vision-Language-Action (VLA) models address these challenges. Training data for a VLA model is usually organized into action clips and carries signals such as 3D hand states, camera trajectories, and natural-language instructions.
 
-Acquiring training data is a major bottleneck for scaling VLA models. Real-robot data collection provides accurate state and action information, but its scale is constrained by hardware costs, laboratory space, safety requirements, and manual annotation. Internet videos offer much larger scale and broader scene coverage, but usually lack accurate 3D states, camera motion, and structured action representations. Egocentric human videos offer a practical way to bridge this gap. They can be collected at scale with wearable devices, closely match a robot's first-person viewpoint, and naturally capture hand motion and interaction with surrounding objects. Recovering camera poses, scene depth, 3D hand poses, and action semantics from these videos makes it possible to construct complete observation-action trajectories for VLA pretraining and downstream adaptation.
+Training data is the main bottleneck for scaling VLA models. Real-robot collection produces accurate state and action information, but its scale is limited by hardware cost, lab space, safety requirements, and manual annotation. Internet video offers far larger scale and broader scene coverage, but usually lacks accurate 3D states, camera motion, and structured actions. Egocentric human videos bridge this gap: you can collect them at scale with wearable devices, the viewpoint closely matches a robot’s first-person view, and they naturally capture hand motion and the interaction between the hands and surrounding objects. Once you recover camera poses, scene depth, 3D hand poses, and action semantics from these videos, you can build complete observation-action trajectories for VLA pretraining and downstream adaptation.
 
-VITRA is a Vision-Language-Action pretraining method for robotic manipulation that uses large amounts of unscripted, real-world video of human hand activity. VITRA treats the human hand as a robot end effector and demonstrates that egocentric video captured in natural settings can be converted, without manual annotation, into data aligned with existing robot VLA training sets in both task granularity and label format. Following the technical approach described in the VITRA paper, this guide packages the core stages as Ray Data `map_batches` operations and runs them on Ray in Alibaba Cloud ACK to convert egocentric videos into LeRobotDataset v2.0 training data. The pipeline uses CPUs for video clipping and action segmentation, and Ray GPU actors running HaWoR, MoGe-2, and MegaSAM for 3D reconstruction. The final output is a standardized VLA training dataset in LeRobot v2.0 format.
+VITRA is a VLA pretraining method for robotic manipulation that uses large amounts of unscripted, real-world video of human hand activity. VITRA treats the human hand as a robot end effector and shows that egocentric video captured in natural settings can be converted, without manual annotation, into data that matches existing robot VLA training sets in both task granularity and label format.
 
-# Workflow
+This guide follows the VITRA approach and packages its core stages as Ray Data `map_batches` operations that run on Ray in ACK. The guide converts egocentric videos into LeRobotDataset v2.0 training data. Video clipping and action segmentation run on CPUs, while 3D reconstruction runs on GPUs in Ray GPU actors that load the HaWoR, MoGe-2, and MegaSAM models. The output is a standardized VLA training dataset in LeRobot v2.0 format.
 
-This guide walks through the VLA data pipeline for embodied intelligence on Ray running in ACK:
+## Workflow
 
-1. Prepare an ACK cluster (skip creation if you already have one) and install the managed ack-kuberay component.
-2. Prepare models and datasets.
-3. Prepare PVs and PVCs in the ACK cluster.
-4. Build the Ray VLA application image.
+This guide walks through the steps to run the VLA data pipeline for embodied AI on Ray in ACK:
+
+1. Prepare the ACK cluster and install the KubeRay Operator. Skip cluster creation if you already have a cluster.
+2. Prepare the models and the dataset, and upload them to OSS.
+3. Prepare the PVs, PVCs, and Secrets in the cluster.
+4. Build the Ray VLA image and push it to a registry.
 5. Implement the VLA pipeline with Ray Data and Data-Juicer.
-6. Build and submit a RayJob custom resource.
-7. Access and observe the RayJob and RayCluster dashboards.
-8. Inspect generated artifacts.
-9. Debug and optimize operators, then rerun step 5.
+6. Build and submit the RayJob.
+7. Access and monitor the RayJob and RayCluster dashboards.
+8. Inspect the generated artifacts.
+9. Debug and optimize the operators, then repeat steps 5 and 6.
 
 ![VLA data pipeline overview](./images/pipeline-overview.png)
 
-# Procedure
+## Prepare the ACK cluster and install the KubeRay Operator
 
-## Prepare an ACK Cluster and Install the Managed ack-kuberay Component
+If you already have an ACK cluster, skip Create an ACK cluster (optional) and start with Install the KubeRay Operator component. The existing cluster must meet the following requirements:
 
-If you already have an ACK cluster, skip "Create an ACK Cluster (Optional)" and start from "Install the Kuberay-Operator Component". The existing cluster must meet the following requirements:
-
-- At least one schedulable GPU node, because the RayJob `gpu-worker` requests `nvidia.com/gpu: 1`, plus enough CPU and memory for the Ray head and workers. See [`rayjob.yaml.tpl`](./rayjob.yaml.tpl) for the resource specifications.
+- At least one schedulable GPU node. In this guide the `gpu-worker` requests `nvidia.com/gpu: 1`, and the head and the workers need enough CPU and memory. For the resource specifications, see [`rayjob.yaml.tpl`](./rayjob.yaml.tpl).
 - The `csi-plugin` component is installed for mounting OSS volumes.
-- The cluster is preferably in the same region as the OSS buckets and the ACR instance, so that internal endpoints can be used.
+- The cluster, the OSS buckets, and the ACR instance are in the same region, so that internal endpoints are available.
 
-### Create an ACK Cluster (Optional)
+### Create an ACK cluster (optional)
 
-Perform this section only if you do not have an ACK cluster yet.
+Complete this section only if you don't have an ACK cluster yet.
 
-#### Option 1: Use the Console
+#### Option 1: Use the console
 
-Follow [Get started with ACK](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/getting-started/quick-start-for-first-time-users) to create an ACK managed cluster. The Pro edition is recommended for production. Plan the region, VPC, vSwitches, Service CIDR, and Terway pod vSwitches in advance.
+Follow [Get started with ACK](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/getting-started/quick-start-for-first-time-users) to create an ACK managed cluster. Choose the ACK managed Pro cluster for production workloads, and plan the region, VPC, vSwitches, Service CIDR, and Terway pod vSwitches in advance.
 
 #### Option 2: Use Alibaba Cloud CLI
 
-Before using this option, configure Alibaba Cloud CLI as described in the appendix.
+Before you use Alibaba Cloud CLI, complete the configuration described in [Appendix: Configure Alibaba Cloud CLI](#appendix-configure-alibaba-cloud-cli).
 
-Creating the cluster incurs charges for ACK, ECS, SLB, NAT Gateway, and related resources. Before running the command, confirm the resource specifications, network design, quotas, and account balance. The following template creates an ACK managed Pro cluster with one GPU node pool. Replace every `<...>` placeholder and adjust the node configuration to match the instance types available in the target region.
+> **Important:** Creating the cluster incurs charges for ACK, ECS, SLB, NAT Gateway, and related resources. Before you run the command, confirm the resource specifications, network design, quotas, and account balance.
 
-Create `create-ack.json`:
+The template creates an ACK managed Pro cluster with one GPU node pool. Replace every `<...>` placeholder and adjust the node configuration to match what the target region offers.
+
+Create the cluster configuration file `create-ack.json`:
 
 Source file: [`create-ack.json`](./create-ack.json)
 
@@ -136,21 +138,23 @@ export CLUSTER_ID="$(printf '%s' "${CREATE_RESULT}" | jq -r '.cluster_id')"
 aliyun cs GET "/clusters/${CLUSTER_ID}" --region "${REGION_ID}" | jq .
 ```
 
-The template disables public access to the API server by default. Manage the cluster from within the VPC or through CloudShell. If public connectivity is required, set `endpoint_public_access` to `true` and restrict allowed sources to the smallest possible range. See the [CreateCluster API](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/developer-reference/create-a-cluster-2) for all fields and valid values.
+> **Note:** The template disables public access to the API server by default. Manage the cluster from within the VPC or through CloudShell. If you need public access, set `endpoint_public_access` to `true` and restrict the allowed sources to the smallest possible range. For all fields and valid values, see the [CreateCluster API](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/developer-reference/create-a-cluster-2).
 
-### Install the Kuberay-Operator Component
+### Install the KubeRay Operator component
 
-Follow the [Ray on ACK best practices](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/ray-cluster-best-practices/) to install the managed Kuberay-Operator from the component management page in the ACK console. ACK maintains this component and integrates scheduling, elastic quotas, Prometheus, SLS, and OSS capabilities, so this guide does not replace it with the upstream Helm installation. Skip this section if the component is already installed in the cluster.
+Follow the [Ray on ACK best practices](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/ray-cluster-best-practices/) to install the managed KubeRay Operator from the component management page of the ACK console. ACK maintains this managed component and integrates scheduling, elastic quotas, Prometheus, SLS, and OSS, so you don’t need to replace it with the upstream Helm chart. Skip this section if the component is already installed.
 
-### Obtain the Cluster KubeConfig and Connect with kubectl
+### Get the kubeconfig and connect with kubectl
 
-#### Option 1: Use the Console
+#### Option 1: Use the console
 
-Follow [Obtain the KubeConfig file and connect with kubectl](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/obtain-the-kubeconfig-file-of-a-cluster-and-use-kubectl-to-connect-to-the-cluster) to download an Internet-facing or internal KubeConfig.
+Follow [Obtain the KubeConfig file of a cluster and use kubectl to connect to the cluster](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/obtain-the-kubeconfig-file-of-a-cluster-and-use-kubectl-to-connect-to-the-cluster) to download a kubeconfig for internet-facing or internal access.
 
 #### Option 2: Use Alibaba Cloud CLI
 
-If you created the cluster in the previous step, reuse the exported `REGION_ID` and `CLUSTER_ID`. For an existing cluster, replace them with its region and cluster ID, which you can find in the cluster list of the ACK console or query with `aliyun cs GET /api/v1/clusters --region <region-id>`. KubeConfig contains cluster access credentials. Never commit it to Git or transmit it through an insecure channel.
+If you created the cluster in the previous step, reuse the exported `REGION_ID` and `CLUSTER_ID`. For an existing cluster, replace them with its region and cluster ID, which you can find in the cluster list of the ACK console or query with `aliyun cs GET /api/v1/clusters --region <region-id>`.
+
+> **Important:** A kubeconfig contains cluster access credentials. Never commit it to a Git repository or transmit it through an insecure channel.
 
 ```bash
 # Already exported when the cluster was created; replace the placeholders for an existing cluster.
@@ -169,34 +173,32 @@ kubectl cluster-info
 kubectl get nodes
 ```
 
-Choose a KubeConfig endpoint reachable from the execution environment. Use an internal endpoint from within the VPC. A local workstation requires the cluster API server to have securely configured public access.
+Choose a kubeconfig whose endpoint is reachable from the execution environment. Use the internal endpoint from within the VPC. A local workstation requires the cluster API server to have securely configured public access.
 
-## Prepare Models and Datasets
+## Prepare models and datasets
 
 ### Dataset
 
-**EgoDex Test Set (16 GB)**
+This example uses the EgoDex test set, which is about 16 GB: [apple-aiml-research/ml-egodex](https://github.com/apple-aiml-research/ml-egodex).
 
-[https://github.com/apple-aiml-research/ml-egodex](https://github.com/apple-aiml-research/ml-egodex)
-
-After downloading and extracting the dataset, upload it to `/egodex/data/test/` in the root of the corresponding OSS bucket.
+After you download and extract the dataset, upload it to `/egodex/data/test/` in the root of the input bucket.
 
 ### Models
 
 | File | Size | Source |
 | --- | --- | --- |
-| mano/MANO\_LEFT.pkl | 4 MB | [MANO website](https://mano.is.tue.mpg.de/) (registration required; download and extract `mano_v*_*.zip`) |
-| mano/MANO\_RIGHT.pkl | 4 MB | [MANO website](https://mano.is.tue.mpg.de/) (registration required; download and extract `mano_v*_*.zip`) |
-| hawor/hawor.ckpt | 3.1 GB | [HuggingFace ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/checkpoints/hawor.ckpt) |
-| hawor/model\_config.yaml | 3 KB | [HuggingFace ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/model_config.yaml) |
-| hawor/detector.pt | 51 MB | [HuggingFace rolpotamias/WiLoR](https://huggingface.co/spaces/rolpotamias/WiLoR/resolve/main/pretrained_models/detector.pt) |
-| moge/model.pt | 1.3 GB | [HuggingFace Ruicheng/moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) |
+| `mano/MANO_LEFT.pkl` | 4 MB | [MANO website](https://mano.is.tue.mpg.de/) (registration required; download and extract `mano_v*_*.zip`) |
+| `mano/MANO_RIGHT.pkl` | 4 MB | [MANO website](https://mano.is.tue.mpg.de/) (registration required; download and extract `mano_v*_*.zip`) |
+| `hawor/hawor.ckpt` | 3.1 GB | [ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/checkpoints/hawor.ckpt) |
+| `hawor/model_config.yaml` | 3 KB | [ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/model_config.yaml) |
+| `hawor/detector.pt` | 51 MB | [rolpotamias/WiLoR](https://huggingface.co/spaces/rolpotamias/WiLoR/resolve/main/pretrained_models/detector.pt) |
+| `moge/model.pt` | 1.3 GB | [Ruicheng/moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) |
 
-Upload the model files to `/models/` in the root of the corresponding OSS bucket.
+Upload the model files in the table to `/models/` in the root of the same bucket.
 
-### Upload Data to OSS
+### Upload the data to OSS
 
-#### Option 1: Use the Console
+#### Option 1: Use the console
 
 Extract the ZIP archive locally, and then:
 
@@ -205,13 +207,13 @@ Extract the ZIP archive locally, and then:
 3. Drag the extracted directory into the upload area.
 4. Confirm the destination directory and start the upload. The console preserves the directory structure. Each file must be no larger than 5 GB.
 
-For more information, see [Simple upload](https://help.aliyun.com/zh/oss/user-guide/simple-upload).
+For other upload methods, see [Simple upload](https://help.aliyun.com/zh/oss/user-guide/simple-upload).
 
 #### Option 2: Use Alibaba Cloud CLI
 
-Alibaba Cloud CLI v3.0.304 and later integrates ossutil 2.0. Use `aliyun ossutil` to manage buckets and objects. The following commands use a public endpoint for local uploads. Continue to use an internal endpoint in the same region when mounting OSS as an ACK PV.
+Alibaba Cloud CLI v3.0.304 and later bundles ossutil 2.0, so you can manage buckets and objects with `aliyun ossutil`. The following commands use a public endpoint for local uploads. Keep using an internal endpoint in the same region when you mount OSS as an ACK PV.
 
-Bucket names are globally unique. Replace the placeholders with your own names. The input bucket stores data, models, and code, while the output bucket stores job results. Skip the corresponding `mb` command if a bucket already exists.
+Bucket names are globally unique, so replace the placeholders with your own names. The input bucket holds the data, models, and code, and the output bucket holds the job results. Skip the `mb` command for a bucket that already exists.
 
 ```bash
 export REGION_ID="<region-id>"
@@ -251,9 +253,9 @@ aliyun ossutil ls "oss://${OSS_ROOT_BUCKET}/models/" \
   --recursive --region "${REGION_ID}" --endpoint "${OSS_PUBLIC_ENDPOINT}"
 ```
 
-With `--update`, repeated runs upload only source files that are newer. Do not pass `--access-key-id` or `--access-key-secret` explicitly on the command line. Reuse the configured secure identity profile. See [Manage OSS resources with ossutil in Alibaba Cloud CLI](https://help.aliyun.com/zh/cli/use-alibaba-cloud-cli-to-manage-oss-data) for complete command documentation.
+`--update` makes repeated runs upload only the source files that are newer. Don’t pass `--access-key-id` or `--access-key-secret` explicitly on the command line; reuse the identity profile that you configured. For complete command documentation, see [Manage OSS resources with ossutil in Alibaba Cloud CLI](https://help.aliyun.com/zh/cli/use-alibaba-cloud-cli-to-manage-oss-data).
 
-## Build the Ray VLA Image
+## Build the Ray VLA image
 
 Source file: [`Dockerfile`](./Dockerfile)
 
@@ -288,7 +290,7 @@ RUN pip install --no-cache-dir "py-data-juicer==1.6.0"
 RUN pip install --no-cache-dir "ray[data,default]==2.56.0"
 RUN pip install --no-cache-dir --force-reinstall "setuptools==69.5.1"
 
-# Verify at build time that the PyTorch binary includes Blackwell (sm_120) support.
+# Verify at build time that the PyTorch binary includes sm_120 support.
 RUN python -c 'import torch; archs = torch._C._cuda_getArchFlags().split(); assert torch.version.cuda == "12.8", torch.version.cuda; assert "sm_120" in archs, archs'
 
 RUN git clone --depth 1 https://github.com/ThunderVVV/HaWoR.git /root/.cache/data_juicer/assets/HaWoR
@@ -328,7 +330,7 @@ RUN pip install --no-cache-dir \
 
 # Clone MegaSAM and patch source code:
 #   - replace .type() with .scalar_type() for newer PyTorch
-#   - add L20 (8.9), H20 (9.0), and Blackwell (12.0) CUDA architecture support
+#   - add support for the 8.9, 9.0, and 12.0 CUDA architectures
 RUN git clone --recursive https://github.com/mega-sam/mega-sam.git /root/.cache/data_juicer/assets/mega-sam \
     && cd /root/.cache/data_juicer/assets/mega-sam \
     && sed -i 's/\.type()/\.scalar_type()/g' \
@@ -359,11 +361,50 @@ ENTRYPOINT ["python"]
 
 </details>
 
-After building the image, push it to an image registry. We recommend pushing it to an ACR instance in the same region and recording the internal image URL for use when creating the RayJob.
+After the build finishes, push the image to a registry. Push it to an ACR instance in the same region, and record the internal image URL for use when you create the RayJob.
 
-## Prepare ACK PVs, PVCs, and Secrets
+### Push the image with Alibaba Cloud CLI
 
-Adjust the environment variables in `init.sh` for your environment, and create `init.sh` and `fixed-resources.yaml.tpl`.
+The example below uses an existing ACR Enterprise Edition instance. ACR instances can’t be created with the CLI yet, so create one in the ACR console first. Skip a creation command if the namespace or repository already exists.
+
+```bash
+export ACR_INSTANCE_ID="<acr-instance-id>"
+export ACR_NAMESPACE="vla"
+export ACR_REPOSITORY="ray-vla-pipeline"
+export ACR_REGISTRY="<registry-domain>"
+export IMAGE_TAG="v1"
+
+# Query the instance, then create a private namespace and repository
+aliyun cr ListInstance
+aliyun cr CreateNamespace \
+  --InstanceId "${ACR_INSTANCE_ID}" \
+  --NamespaceName "${ACR_NAMESPACE}" \
+  --AutoCreateRepo false
+aliyun cr CreateRepository \
+  --InstanceId "${ACR_INSTANCE_ID}" \
+  --RepoNamespaceName "${ACR_NAMESPACE}" \
+  --RepoName "${ACR_REPOSITORY}" \
+  --RepoType PRIVATE \
+  --Summary "Ray VLA pipeline image"
+
+# Get short-lived login credentials and pass them to Docker on stdin,
+# so the password never reaches the shell history
+TOKEN_JSON="$(aliyun cr GetAuthorizationToken --InstanceId "${ACR_INSTANCE_ID}")"
+printf '%s' "$(printf '%s' "${TOKEN_JSON}" | jq -r '.data.authorizationToken')" \
+  | docker login "${ACR_REGISTRY}" \
+      --username "$(printf '%s' "${TOKEN_JSON}" | jq -r '.data.tempUserName')" \
+      --password-stdin
+
+export RAY_IMAGE="${ACR_REGISTRY}/${ACR_NAMESPACE}/${ACR_REPOSITORY}:${IMAGE_TAG}"
+docker build -t "${RAY_IMAGE}" .
+docker push "${RAY_IMAGE}"
+```
+
+`GetAuthorizationToken` returns short-lived credentials that you use only for this image push. When you create the long-lived Kubernetes `imagePullSecret`, use the ACR instance access credential or a dedicated RAM identity with the minimum read permissions, and never commit a temporary token or a personal credential. When the ACK cluster pulls the image, point `RAY_IMAGE` at the internal ACR endpoint in the same region.
+
+## Prepare PVs, PVCs, and Secrets
+
+Create the `init.sh` and `fixed-resources.yaml.tpl` files, and then set the environment variables in `init.sh` for your environment.
 
 Source file: [`init.sh`](./init.sh)
 
@@ -613,9 +654,9 @@ envsubst < fixed-resources.yaml.tpl > fixed-resources.yaml
 kubectl apply -f fixed-resources.yaml
 ```
 
-## Implement the VLA Pipeline with Ray Data and Data-Juicer
+## Implement the VLA pipeline with Ray Data and Data-Juicer
 
-Upload `vla_pipeline.py` and `video_action_captioning_mapper.py` to the `code` directory in OSS. Use the OSS upload method described earlier.
+Upload `vla_pipeline.py` and `video_action_captioning_mapper.py` to the `code` directory in OSS. For the upload methods, see [Upload the data to OSS](#upload-the-data-to-oss).
 
 Source file: [`vla_pipeline.py`](./vla_pipeline.py)
 
@@ -1359,18 +1400,9 @@ class VideoActionCaptioningMapper(Mapper):
 
 </details>
 
-## Build and Submit the RayJob Custom Resource
+## Build and submit the RayJob
 
-Reuse the `init.sh` file configured in the previous section, and run:
-
-```bash
-source init.sh
-envsubst < rayjob.yaml.tpl > rayjob.yaml
-kubectl apply -f rayjob.yaml
-```
-
-
-Create `rayjob.yaml.tpl` with the following content:
+This section reuses the `init.sh` that you configured in the previous section. First, create `rayjob.yaml.tpl`:
 
 Source file: [`rayjob.yaml.tpl`](./rayjob.yaml.tpl)
 
@@ -1667,48 +1699,51 @@ spec:
 
 </details>
 
-## Access and Observe RayJob and RayCluster Dashboards
+Render the template with the variables from `init.sh`, and then submit the RayJob:
 
-### Install and View Ray Cluster Monitoring
+```bash
+source init.sh
+envsubst < rayjob.yaml.tpl > rayjob.yaml
+kubectl apply -f rayjob.yaml
+```
 
-#### Install the ACK Ray Monitoring Component
+## Access and monitor the RayJob and RayCluster dashboards
 
-1. Log on to the **ACK console**. On the **Clusters** page, click the target cluster name. In the left navigation pane, choose **Operations > Prometheus Monitoring**.
+### Install and view Ray cluster monitoring
 
-2. Click **Collection Configuration** in the upper-right corner to open the **CloudMonitor console - Integration Center** page.
+#### Install the ACK Ray observability component
 
-3. On the **Integration Management - Integration Configuration** page, click **Add Integration**.
+1. Log in to the **Container Service for Kubernetes console**. On the **Clusters** page, click the name of the target cluster. In the navigation pane on the left, choose **Operations** > **Prometheus Monitoring**.
 
-4. Select the **ACK Ray Observability** component and choose the required integration configurations:
+2. Click **Collection Configuration** in the upper-right corner to open the **Integration Center** page of the **CloudMonitor console**.
 
-   1. **Ray clusters**: collect metrics exposed by all RayClusters and install the Ray Cluster dashboard.
+3. On the **Integration Management** > **Integration Configuration** page, click **Add Integration**.
 
-   2. **ACK KubeRay**: collect metrics exposed by KubeRay Operator and install the KubeRay Operator dashboard.
+4. Select the **ACK Ray Observability** component and choose the integrations that you need:
+
+    1. **Ray clusters**: collect the metrics that all RayClusters expose, and install the Ray Cluster dashboard.
+
+    2. **ACK KubeRay**: collect the metrics that KubeRay Operator exposes, and install the KubeRay Operator dashboard.
 
 5. Start the integration and wait for it to complete.
 
+#### View job status
 
-#### View Job Status
-
-[https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard?spm=5176.28197681.console-base\_help.dexternal.433a725433dJUs&scm=20140722.S\_help%40%40%E6%96%87%E6%A1%A3%40%402703503.S\_BB1%40bl%2BBB2%40bl%2BRQW%40ag0%2Bos0.ID\_2703503-RL\_RayDashboard-LOC\_console~UND~help-OR\_ser-PAR1\_0bc1e96217899130676447624e7acf-V\_4-P0\_0-P1\_0: https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard?spm=5176.28197681.console-base\_help.dexternal.433a725433dJUs&scm=20140722.S\_help%40%40%E6%96%87%E6%A1%A3%40%402703503.S\_BB1%40bl%2BBB2%40bl%2BRQW%40ag0%2Bos0.ID\_2703503-RL\_RayDashboard-LOC\_console~UND~help-OR\_ser-PAR1\_0bc1e96217899130676447624e7acf-V\_4-P0\_0-P1\_0](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard?spm=5176.28197681.console-base_help.dexternal.433a725433dJUs&scm=20140722.S_help%40%40%E6%96%87%E6%A1%A3%40%402703503.S_BB1%40bl%2BBB2%40bl%2BRQW%40ag0%2Bos0.ID_2703503-RL_RayDashboard-LOC_console~UND~help-OR_ser-PAR1_0bc1e96217899130676447624e7acf-V_4-P0_0-P1_0)
-
-ACK Ray exposes the Ray Dashboard, where you can inspect current and historical job status.
+ACK Ray exposes the Ray Dashboard, where you can inspect current and historical job status. To reach the dashboard from your local machine, see [Access the Ray Dashboard locally](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard).
 
 ![Ray Dashboard job status](./images/ray-dashboard.png)
 
-### View the ACK Ray Monitoring Dashboard
+### View the ACK Ray monitoring dashboards
 
-After installing the ACK Ray monitoring component, open the cluster page in the ACK console and choose **Operations > Prometheus Monitoring > AI / Big Data** to view the dashboards installed by ACK Ray Observability.
+After you install the ACK Ray observability component, open the target cluster page in the **Container Service for Kubernetes console** and choose **Operations** > **Prometheus Monitoring** > **AI / Big Data** to view the dashboards that the component installed.
 
 ![ACK Ray monitoring dashboard](./images/ray-monitoring.png)
 
-## Inspect Generated Artifacts
+## Inspect the generated artifacts
 
-The output dataset uses the LeRobot format:
+The output dataset uses the [LeRobot](https://github.com/huggingface/lerobot) format.
 
-[https://github.com/huggingface/lerobot](https://github.com/huggingface/lerobot)
-
-Inspect the artifacts directly in OSS, or deploy an inspector with the following commands:
+Inspect the artifacts directly in OSS, or deploy an inspector pod in the cluster with the following commands:
 
 ```bash
 source init.sh
@@ -1777,7 +1812,7 @@ spec:
 
 </details>
 
-Upload `vis_hand_action_demo.py` to OSS, enter the `inspect-deployment` container, and run:
+Upload `vis_hand_action_demo.py` to OSS, open a shell in the `inspect-deployment` container, and run:
 
 ```bash
 python vis_hand_action_demo.py  --model_root /data/oss/models --data_path /xxx/xxx.parquet   --save_dir /xxx/xxx
@@ -2783,11 +2818,18 @@ if __name__ == "__main__":
 
 </details>
 
-## Debug and Optimize Operators
+## Debug and optimize the operators
 
-# Appendix: Configure Alibaba Cloud CLI
+To change the application code or tune an operator, edit `vla_pipeline.py` or `video_action_captioning_mapper.py`, upload the updated files to the `code` directory in OSS, and submit the RayJob again. For the commands, see [Build and submit the RayJob](#build-and-submit-the-rayjob).
 
-Complete the following configuration before using [Alibaba Cloud CLI](https://github.com/aliyun/aliyun-cli) for ACK, OSS, and ACR operations. The commands also require `jq`, `kubectl`, and Docker.
+## What’s next
+
+- [Run a basic Ray job](../../1-user-guide/2-run-a-basic-ray-job/README.md): submit a job to an existing RayCluster, or let RayJob create a cluster for one job.
+- [Read OSS data with Ray Data](../../1-user-guide/3-ray-data-with-oss/README.md): read and write OSS from a RayJob through the S3-compatible interface.
+
+## Appendix: Configure Alibaba Cloud CLI
+
+Complete the following configuration before you use [Alibaba Cloud CLI](https://github.com/aliyun/aliyun-cli) for ACK, OSS, and ACR operations. The commands also need `jq`, `kubectl`, and Docker.
 
 ```bash
 # macOS. For other systems, see the aliyun-cli installation guide.
@@ -2802,4 +2844,4 @@ aliyun configure switch --profile vla-demo
 aliyun configure list
 ```
 
-For CI or unattended execution, prefer temporary identity mechanisms such as STS, RAM Role, or OIDC. Never place AccessKeys, passwords, or tokens in this document, scripts, or the Git repository. Before calling an API, activate the target cloud service and grant the current identity only the minimum required permissions.
+> **Important:** For CI or unattended execution, prefer temporary identity mechanisms such as STS, RAM roles, or OIDC. Never put access keys, passwords, or tokens in documentation, scripts, or the Git repository. Before you call an API, make sure the target service is activated and grant the current identity only the minimum required permissions.

@@ -220,20 +220,13 @@
 .persona:hover, .persona:focus-visible, .ingress:hover, .ingress:focus-visible, .consoleNodes button:hover, .consoleNodes button:focus-visible, .foundationNodes button:hover, .foundationNodes button:focus-visible, .foundation:hover, .foundation:focus-visible { border-color: #ff8a36; box-shadow: 0 0 0 2px rgba(255, 106, 0, .08); }
 .architecture .topologyDetail { color: var(--muted); }
 
-.docsGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-.docsGrid a { min-height: 210px; padding: 26px; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: inherit; text-decoration: none !important; box-shadow: 0 12px 36px rgba(31, 65, 103, .06); transition: transform .2s ease, border-color .2s ease; }
-.docsGrid a:hover { transform: translateY(-4px); border-color: #9dbfea; }
-.docsGrid b { font-size: 21px; }
-.docsGrid p { color: var(--muted); line-height: 1.7; }
-.docsGrid span { color: var(--blue); font-weight: 750; }
-
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes drift { from { transform: translate3d(-3%, -2%, 0) rotate(-2deg); } to { transform: translate3d(3%, 3%, 0) rotate(3deg); } }
 
 @media (max-width: 960px) {
   .hero { min-height: auto; padding-top: 84px; }
   .rayFeature, .consoleGrid { grid-template-columns: 1fr; }
-  .capabilityGrid, .docsGrid { grid-template-columns: repeat(2, 1fr); }
+  .capabilityGrid { grid-template-columns: repeat(2, 1fr); }
   .foundationNodes { grid-template-columns: repeat(2, 1fr); }
   .techInner { align-items: flex-start; flex-direction: column; }
 }
@@ -245,7 +238,7 @@
   .clusterFlow { grid-template-columns: 1fr; gap: 10px; }
   .flowArrow { transform: rotate(90deg); }
   .headNode { width: 100%; }
-  .workerRow, .clusterOutputs, .guideGrid, .consoleNodes, .capabilityGrid, .docsGrid { grid-template-columns: 1fr; }
+  .workerRow, .clusterOutputs, .guideGrid, .consoleNodes, .capabilityGrid { grid-template-columns: 1fr; }
   .section { padding-inline: 17px; }
   .architecture { padding: 18px; }
   .foundationNodes { grid-template-columns: 1fr; }
@@ -253,5 +246,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .aurora, .eyebrowRow, .heroTitle, .heroLead, .terminal { animation: none; }
-  .primaryButton, .secondaryButton, .consoleCard, .capabilityCard, .docsGrid a { transition: none; }
+  .primaryButton, .secondaryButton, .consoleCard, .capabilityCard { transition: none; }
 }
