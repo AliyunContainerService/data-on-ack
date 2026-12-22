@@ -1,0 +1,191 @@
+---
+sidebar_position: 3
+title: 健康门禁与常见问题
+---
+
+## 健康门禁与常见问题
+
+插件在把一张卡标成 `Healthy` 之前做逐级健康判定，坏卡标 `Unhealthy` 并给出原因，调度器不会把它分给新的业务。
+本页说明判定顺序、BAR/MSI-X 校验的权限取舍、可观测端点，以及掉链故障的识别与处置。
+
+## 五级健康判定
+
+**图 3：健康门禁判定顺序。** 这张图说明一张卡要依次通过哪些检查才会被标 Healthy，任一不通过即标 Unhealthy。
+
+```mermaid
+flowchart TB
+  START["发现一张 GPU"] --> L1{"驱动为 vfio-pci<br/>且 vendor/class 匹配？"}
+  L1 -->|"否"| SKIP["不广告（非直通卡）"]
+  L1 -->|"是"| L2{"IOMMU group 存在且 viable？<br/>组内其他设备无驱动或同绑 vfio-pci/pci-stub"}
+  L2 -->|"否"| U2["Unhealthy：iommu group ... not viable"]
+  L2 -->|"是"| L3{"/dev/vfio/组号 与 /dev/kvm<br/>设备节点存在？"}
+  L3 -->|"否"| U3["Unhealthy：missing device node / missing /dev/kvm"]
+  L3 -->|"是"| L4{"BAR 地址门禁通过？<br/>flags≠0 的 BAR 起始地址非 0"}
+  L4 -->|"否"| U4["Unhealthy：BAR unhealthy: ... address is 0"]
+  L4 -->|"是"| L5{"MSI-X PBA 校验<br/>（需 SYS_ADMIN）"}
+  L5 -->|"PBA 越界/未分配"| U5["Unhealthy：BAR unhealthy: MSI-X PBA ..."]
+  L5 -->|"通过 / 无 SYS_ADMIN 跳过"| OK["Healthy：可分配给业务"]
+
+  classDef risk fill:#FCE8E6,stroke:#C5221F,color:#111111
+  classDef ok fill:#E6F4EA,stroke:#137333,color:#111111
+  class U2,U3,U4,U5 risk
+  class OK ok
+```
+
+| 级别 | 检查 | 不通过的典型原因 |
+| --- | --- | --- |
+| 1 | 驱动为 `vfio-pci`，vendor/class 匹配 | 卡还绑在 nvidia，或不是 GPU |
+| 2 | IOMMU group 存在且 viable | 组内并入上游桥等其他设备（`foreign driver on: ...(pcieport)`） |
+| 3 | `/dev/vfio/<group>` 与 `/dev/kvm` 节点存在 | 预绑/udev 未补齐设备节点，或 KVM 不可用 |
+| 4 | BAR 地址门禁 | 掉链重枚举后大 BAR 未分配（起始地址为 0） |
+| 5 | MSI-X PBA 校验（能力自适应） | PBA 引用的 BAR 未分配，或 ReBAR 掉档导致 PBA 越界 |
+
+## BAR 地址门禁与 MSI-X 能力自适应
+
+- **BAR 地址门禁（任何权限下都生效）**：读 sysfs 的 `resource`，判据为「**flags≠0 且 start==0 即坏**」，
+  不看 end，也不限于内存 BAR。掉链重枚举后大 BAR 未分配的卡在这一步被拦下，无需任何 capability。
+- **MSI-X PBA 校验（需要 `SYS_ADMIN`）**：读 `config` 走 capability 链表，确认 PBA 引用的 BAR 已分配，
+  且 `offset + 8` 不超过该 BAR 大小。
+
+权限事实（参考环境真卡实测）：Linux 对**没有 `CAP_SYS_ADMIN`** 的进程只返回 PCI 配置空间的前 **64 字节**，
+无法遍历 capability 链表。同一张真卡，`drop:[ALL]`（`CapEff=0`）下 `wc -c < config` = **64**（capptr=0x40），
+加 `SYS_ADMIN`（`CapEff=0000000000200000`）后 config = **4096**；两种权限下 `resource` 都可读。
+
+### 出厂默认授予 SYS_ADMIN：取舍与后果
+
+出厂 DaemonSet 为 `privileged: false` + `capabilities: {drop: ["ALL"], add: ["SYS_ADMIN"]}`（**仍不是特权容器**），
+`SYS_ADMIN` 仅用于读取完整 PCI 配置空间做 MSI-X 校验。之所以默认授予：本项目真实遇到过的故障形态正是
+「掉链重枚举后 Resizable BAR 掉回最小档」，这类卡的 BAR 起始地址非 0，**只有 MSI-X PBA 校验能识别**。
+
+| 配置 | BAR 地址门禁 | MSI-X 校验 | 后果 |
+| --- | --- | --- | --- |
+| A：`drop: ALL` + `add: SYS_ADMIN`（出厂默认，推荐） | 生效 | 生效（`msixCheck=done`） | 门禁完整，ReBAR 掉档坏卡标 Unhealthy，不分给业务 |
+| B：仅 `drop: ALL`（去掉 SYS_ADMIN） | 生效 | 跳过（`msixCheck=skipped-truncated-config`，一次性 Warn） | 「BAR 地址非 0 但 ReBAR 掉档导致 PBA 越界」的坏卡被判 Healthy，可能「插件说健康、虚拟机起不来」 |
+
+两种配置片段：
+
+```yaml
+# 配置 A（出厂默认，推荐）：门禁完整
+securityContext:
+  privileged: false
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: ["ALL"], add: ["SYS_ADMIN"]}
+```
+
+```yaml
+# 配置 B（收紧权限）：只剩 BAR 地址校验，ReBAR 掉档类坏卡会漏检
+securityContext:
+  privileged: false
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: ["ALL"]}
+```
+
+代码是**能力自适应**的：两种配置都能正常运行，跳过时既有 `Warn` 日志，也有 `/devices` 的 `msixCheck` 字段可查，
+不会静默假装校验过。
+
+### 两条 Unhealthy 文案（不混用）
+
+| 分支条件 | 文案 |
+| --- | --- |
+| PBA 引用的 BAR 大小为 0（未分配） | `MSI-X PBA in BAR%d but that BAR is unassigned` |
+| BAR 大小 > 0 但 `offset+8` 越界 | `MSI-X PBA offset 0x%x outside BAR%d (size 0x%x)` |
+
+上述 BAR/MSI-X 异常分支的输出字符串来自**构造 sysfs 夹具，真机未复现**（真卡当前全部 Healthy），例如：
+
+```
+<BDF>/grp<N>/Unhealthy(BAR unhealthy: MSI-X PBA in BAR0 but that BAR is unassigned)
+<BDF>/grp<N>/Unhealthy(BAR unhealthy: MSI-X PBA offset 0xba0000 outside BAR0 (size 0x400000))
+```
+
+真机实测出现过的 Unhealthy 是设备节点缺失 `Unhealthy(missing device node /dev/vfio/<group>)`
+与 IOMMU 组不可用 `Unhealthy(iommu group ... not viable, foreign driver on: ...(pcieport))`。
+
+## 可观测：/healthz 与 /devices
+
+| 端点 | 作用 |
+| --- | --- |
+| `/healthz` | 注册成功返回 200，未注册返回 503。DaemonSet 用 `tcpSocket: 8080` 做 liveness（只判进程/端口存活），`/healthz` 做 readiness（注册态），避免 kubelet 长时不可达时反复重启容器 |
+| `/devices` | JSON 输出每张卡的 BDF、group、驱动、组成员、`groupViable`、`groupNodeExists`、`barHealthy`、`msixCheck`、`healthy` 与不健康原因 |
+
+查看每张卡的判定：
+
+```bash
+kubectl -n <NAMESPACE> exec <DP_POD> -- wget -qO- http://127.0.0.1:8080/devices
+```
+
+`msixCheck` 取值：`done`（已校验）、`skipped-truncated-config`（无 SYS_ADMIN 跳过）、`no-msix`、`no-cap-list`。
+结构化 JSON 日志覆盖发现、注册、分配、设备变化、异常与降级。
+
+## 掉链与「占位端点」形态
+
+虚拟机被强杀等情况下，个别 PCIe 槽位可能掉链，宿主热移除后重新枚举。内核日志会出现 `Link Down` / `Card not present`。
+掉链后有两种形态：
+
+**形态一：卡仍是 GPU，但 BAR/驱动异常。** 大 BAR 未分配、Resizable BAR 掉回最小档、驱动绑定丢失或 IOMMU 组号变化。
+插件的健康门禁会把这类卡标 Unhealthy（BAR 地址门禁或 MSI-X 校验）。这类卡可按分级恢复处理（解绑→写回 ReBAR 满档→
+`remove`+`rescan`→重绑 vfio-pci），恢复后复验通过再交给业务。
+
+**形态二：重枚举为交换机占位端点（软件恢复无效，必须重启）。** 实测有三个识别信号：
+
+1. `lspci -Dnnk -s <BDF>` 的 vendor/device 变成 `1000:02b2`（`Broadcom / LSI Virtual PCIe Placeholder Endpoint`，
+   class `0880`），不再是 `10de:`（NVIDIA）。
+2. `cat /sys/bus/pci/devices/<BDF>/resource` 七行**全 0**。
+3. 插件把该卡移出可分配集合：`vfio-dp/gpu` 数量下降（实测 4→3），日志出现 `device set changed, pushing update`。
+
+这种形态下**软件层恢复手段实测全部无效**：`remove`+`rescan`、给槽位 `power` 写 0（读回仍为 1，槽位由平台/固件管理）、
+移除上游桥再整总线 `rescan`，端点都仍是 `1000:02b2`。unbind/rebind 也不适用——端点已不是 GPU。
+**唯一有效手段是重启节点**（warm reboot，或 ECS 侧 stop→start 让平台重新挂载 GPU）。
+实测重启后该卡恢复 `10de:` 真卡身份并自动绑回 vfio-pci、BAR 恢复满档、`vfio-dp/gpu` 回到原数量。
+重启前请先 `kubectl cordon` + `kubectl drain` 优雅收走业务，避免强杀虚拟机又造成新的掉链。
+
+> **说明**
+> 一旦识别为占位端点（上面三个信号），不要在软件层反复尝试，直接安排维护窗口重启。其余健康卡不受影响，业务可先用剩下的卡。
+
+## IOMMU 组号跨重启会变
+
+实测同一张卡重启前后 IOMMU 组号会变化（参考环境一张卡由 grp10 变 grp14）。因此**任何脚本、YAML、文档都不得写死组号**：
+
+- 组号一律运行时从 `/sys/bus/pci/devices/<BDF>/iommu_group` 解析（`basename $(readlink ...)`）。
+- 插件在 Allocate 时注入 `VFIO_GROUPS`，您不需要手填。
+- 本文示例里的 `grp68/grp39/...` 只是参考时刻的样例值，会随设备枚举与重启变化，不要照抄进命令。
+
+## 常见问题
+
+### FAQ-1：解绑 NVIDIA 驱动一直不返回
+
+有进程常驻打开这张卡的设备节点（监控、巡检、显存快照类）。驱动要等引用计数归零才释放，解绑不会超时退出，
+还可能把卡拖入半移除态。先查持有者：
+
+```bash
+for p in /proc/[0-9]*; do
+  ls -l $p/fd 2>/dev/null | grep -qE '/dev/nvidia[0-9]+' && echo "$p $(cat $p/comm)"
+done
+nvidia-smi                          # 看 Processes 列
+fuser -v /dev/nvidia* 2>/dev/null   # 覆盖全部 NVIDIA 节点（含 nvidiactl/uvm）
+```
+
+> **警告**
+> `for` 循环输出为空**不代表没人持卡**：它只匹配编号节点，不覆盖 `/dev/nvidiactl`、`/dev/nvidia-uvm`。
+> 必须 `nvidia-smi` 与 `fuser` 也都为空才可继续。共享节点改用开机预绑，让监控从一开始就拿不到这些卡。
+
+### FAQ-2：容器里 `/dev/kvm` 或 `/dev/vfio/<组号>` 报 EPERM
+
+hostPath 挂载只是让设备可见，不等于 device cgroup 放行。必须由本插件在 Allocate 返回 `DeviceSpec`，
+kubelet 才添加放行规则。确认 Pod 是通过 `vfio-dp/gpu` 资源分配，而非仅 hostPath。
+
+### FAQ-3：容器启动报 nvidia-container-cli: unknown device
+
+节点默认运行时可能是 nvidia-container-runtime，`NVIDIA_VISIBLE_DEVICES` 填 BDF 会让它去 NVML 找卡，
+而 vfio 卡对 NVML 不可见。本插件在 Allocate 把该变量置 `void` 关闭注入；若您手动设了该变量，请删掉。
+
+### FAQ-4：资源数为 0 或与预绑卡数不符
+
+用 `/devices` 看每张卡的判定原因：常见是 group 不可用（组内并入上游桥）、设备节点缺失、BAR 未分配。
+直通出去的卡对 NVML 不可见，不计入 `nvidia.com/gpu`，巡检报卡数不符属预期。
+
+### FAQ-5：重启后插件自恢复
+
+节点重启后，开机预绑完成、插件注册成功，首帧 `listandwatch initial` 即上报全部健康卡（参考环境实测重启后 4 卡全 Healthy）。
+若重启后卡数不对，先确认预绑是否生效（`lspci` 目标卡 `vfio-pci`、`/dev/vfio/` 有 group 节点），再看 `/devices`。

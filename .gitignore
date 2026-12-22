@@ -76,3 +76,6 @@ kube-configs/
 
 # Compiled python cache files
 __pycache__
+
+# vfio-device-plugin 本地构建产物
+vfio-device-plugin/bin/

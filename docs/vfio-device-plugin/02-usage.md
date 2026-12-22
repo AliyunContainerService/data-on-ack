@@ -1,0 +1,154 @@
+---
+sidebar_position: 2
+title: 使用与调度模式切换
+---
+
+## 使用与调度模式切换
+
+本页说明业务 Pod 如何申请直通卡、分配时注入了什么，以及如何与 ACK 原生 GPU 设备插件共存或切换。
+
+## 申请直通卡
+
+在 Pod 的 `resources` 里写 `vfio-dp/gpu` 即可，申请几张写几：
+
+```yaml
+resources:
+  limits:
+    vfio-dp/gpu: 1     # 多卡写 2 或更多
+  requests:
+    vfio-dp/gpu: 1
+```
+
+调度器按节点上报的 `vfio-dp/gpu` 数量调度。节点标签需为 `vfio-dp=enabled`（插件只在这类节点运行）。
+
+### Allocate 注入了什么
+
+分配成功时，插件返回设备节点（`DeviceSpec`，kubelet 据此放行 device cgroup）与环境变量：
+
+| 类别 | 内容 | 说明 |
+| --- | --- | --- |
+| 设备节点 | `/dev/kvm`、`/dev/vfio/vfio` | 共享设备，每个容器只返回一次 |
+| 设备节点 | `/dev/vfio/<group>` ×N | 每张分到的卡对应一个 IOMMU group 节点 |
+| 环境变量 | `GPU_BDF`、`VFIO_GPU_BDF` | 分到的卡 PCI 地址，多卡用逗号分隔（两者同值） |
+| 环境变量 | `VFIO_GROUPS` | 对应的 IOMMU group 号，逗号分隔 |
+| 环境变量 | `GPU_COUNT` | 分到的卡数 |
+| 环境变量 | `NVIDIA_VISIBLE_DEVICES=void` | 关闭 NVIDIA 容器运行时的自动注入，避免与本插件的设备放行冲突 |
+
+> **说明**
+> `NVIDIA_VISIBLE_DEVICES` 被固定置为 `void`，**不是**把 group 号填进去。节点默认运行时若是
+> nvidia-container-runtime，填 BDF 会让它去 NVML 找卡而报 `unknown device`（vfio 卡对 NVML 不可见）；
+> 置 `void` 关闭其注入，改由本插件的 `DeviceSpec` 放行设备。
+
+> **警告**
+> 用 hostPath 把 `/dev/kvm`、`/dev/vfio` 挂进容器只是让它「可见」，**不等于** device cgroup 放行。
+> 必须由本插件在 Allocate 返回 `DeviceSpec`，kubelet 才会添加放行规则。这也是用插件而非 hostPath 的原因。
+
+### 多卡原子分配
+
+申请多张卡时，`Allocate` 做**原子校验**：任一张卡不可用（Unhealthy、被并发占用、ID 未知）则**整体失败**，
+并指明是哪张卡、什么原因，不会出现「拿到一半卡」。同一张卡不会被两个容器同时拿到（并发窗口内去重）。
+
+**失败怎么办**：分配失败看插件日志的 `allocate` 记录与 `/devices` 的卡状态；
+资源不足则 Pod Pending，用 `kubectl describe pod` 看事件里的资源不足提示。
+
+## 最小示例
+
+仓库提供 `examples/pod-request-gpu.yaml`：申请 1 张直通卡，验证设备节点与环境变量到位，**不是虚拟机负载**。
+换成您自己的 KVM/虚拟机镜像时，只需替换 `image` 与 `command`，资源与设备写法不变。
+
+**目的**：确认「资源能申请到、设备节点到位、Pod 无需特权」。
+
+**前置**：概述页部署完成，节点已上报 `vfio-dp/gpu`。
+
+**操作**：把 `<NAMESPACE>`、`<YOUR_IMAGE>` 换成您的值（任意带 shell 的镜像即可，例如 `alpine:3.20`）后应用：
+
+```bash
+kubectl -n <NAMESPACE> apply -f examples/pod-request-gpu.yaml
+kubectl -n <NAMESPACE> logs vfio-dp-smoke
+```
+
+示例逐行说明：
+
+| 片段 | 作用 |
+| --- | --- |
+| `nodeSelector: {vfio-dp: enabled}` | 调度到已预绑节点 |
+| `resources.limits/requests["vfio-dp/gpu"]: 1` | 申请 1 张直通卡 |
+| `securityContext.privileged: false` | 关键：不需要特权容器 |
+| `ls -l /dev/kvm /dev/vfio/vfio /dev/vfio/[0-9]*` | 列出 Allocate 放行的设备节点 |
+| `echo GPU_BDF / VFIO_GROUPS / GPU_COUNT` | 打印注入的环境变量 |
+| `echo NVIDIA_VISIBLE_DEVICES` | 应为 `void` |
+
+**预期结果**：日志列出 `/dev/kvm`、`/dev/vfio/vfio` 与一个 `/dev/vfio/<group>` 节点，
+`GPU_BDF`/`VFIO_GROUPS` 非空、`GPU_COUNT=1`、`NVIDIA_VISIBLE_DEVICES=void`：
+
+```
+== 注入的设备节点 ==
+crw------- /dev/kvm
+crw------- /dev/vfio/vfio
+crw------- /dev/vfio/<group>
+== Allocate 注入的环境变量 ==
+GPU_BDF=<分到的卡地址>
+VFIO_GROUPS=<对应组号>
+GPU_COUNT=1
+NVIDIA_VISIBLE_DEVICES=void
+```
+
+**失败怎么办**：设备节点缺失或变量为「未注入」，说明 Allocate 没成功——查 `/devices` 卡状态与插件日志；
+容器内访问设备报 EPERM，确认是用本插件分配而非仅 hostPath 挂载。
+
+## 与 ACK 原生 GPU 设备插件共存或切换
+
+本插件用**独立资源名** `vfio-dp/gpu` 与**独立节点标签** `vfio-dp=enabled`，
+不复用 `nvidia.com/gpu`，也不复用 `ack.node.gpu.schedule`，因此两者可在同一节点共存。
+
+**图 2：与 ACK 原生插件的共存与切换。** 这张图说明三种模式下卡的驱动归属、运行的插件与可调度资源。
+
+```mermaid
+flowchart LR
+  subgraph A["模式 A：常规 GPU 容器"]
+    A1["全部卡绑 nvidia"]
+    A2["仅 ACK 原生插件"]
+    A3["可调度：nvidia.com/gpu"]
+    A1 --> A2 --> A3
+  end
+  subgraph B["模式 B：全直通"]
+    B1["目标卡绑 vfio-pci"]
+    B2["仅 vfio-dp（vfio-dp=enabled）"]
+    B3["可调度：vfio-dp/gpu"]
+    B1 --> B2 --> B3
+  end
+  subgraph C["模式 C：混合"]
+    C1["部分 nvidia + 部分 vfio-pci"]
+    C2["两个插件共存（资源名不同）"]
+    C3["两种资源都可调度"]
+    C1 --> C2 --> C3
+  end
+  A ---|"把部分卡预绑 vfio-pci 并打 vfio-dp=enabled"| C
+  C ---|"去掉 vfio-dp 标签，卡交回 nvidia"| A
+  B ---|"卡交回 nvidia，去掉 vfio-dp 标签"| A
+```
+
+三种做法：
+
+| 目标 | 做法 |
+| --- | --- |
+| 同节点一部分卡给直通、一部分给容器计算（模式 C） | 把要直通的卡预绑到 `vfio-pci`，其余留给 NVIDIA 驱动；本插件只上报前者，ACK 原生插件只上报后者 |
+| 某节点全部卡改回容器计算（模式 A） | 去掉该节点的 `vfio-dp=enabled` 标签，把卡交回 NVIDIA 驱动；本插件不再在该节点运行 |
+| 换资源名 | 改 DaemonSet 的 `RESOURCE_NAME` 环境变量，同时改业务 Pod 的 `resources` 键名 |
+
+核对两种资源数量（混合模式参考输出，4 张直通 + 4 张容器）：
+
+```bash
+kubectl get node <NODE_NAME> -o json | \
+  python3 -c "import json,sys;n=json.load(sys.stdin);print('capacity   ',{k:v for k,v in n['status']['capacity'].items() if 'gpu' in k});print('allocatable',{k:v for k,v in n['status']['allocatable'].items() if 'gpu' in k})"
+# 期望：两行都是 {'nvidia.com/gpu': '4', 'vfio-dp/gpu': '4'}
+# capacity 含不健康设备，allocatable 才是可分配数；两者不一致说明有卡被判 Unhealthy
+```
+
+> **警告**
+> **不要**把 `RESOURCE_NAME` 设成 `nvidia.com/gpu`。同一节点同一资源名不能有两个设备插件，
+> 争抢同名资源会导致上报互相覆盖。共存靠资源名不同，不要改 ACK 插件的资源名。
+
+> **说明**
+> 直通出去的卡对 NVML 不可见，不计入 `nvidia.com/gpu`；节点巡检可能报卡数不符或 `NvidiaDeviceLost`，属预期现象。
+> 改节点标签会波及其它按该标签选节点的组件，改之前先列出受影响的 DaemonSet。
