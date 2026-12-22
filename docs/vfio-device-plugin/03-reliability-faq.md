@@ -145,7 +145,7 @@ kubectl -n <NAMESPACE> exec <DP_POD> -- wget -qO- http://127.0.0.1:8080/devices
 
 ## IOMMU 组号跨重启会变
 
-实测同一张卡重启前后 IOMMU 组号会变化（参考环境一张卡由 grp10 变 grp14）。因此**任何脚本、YAML、文档都不得写死组号**：
+实测同一张卡的 IOMMU 组号会变化：参考环境中一张卡在节点重启前被解析为 `grp10`、重启后变为 `grp14`；同一张卡在掉链重枚举期间还出现过 `grp11`。因此**任何脚本、YAML、文档都不得写死组号**：
 
 - 组号一律运行时从 `/sys/bus/pci/devices/<BDF>/iommu_group` 解析（`basename $(readlink ...)`）。
 - 插件在 Allocate 时注入 `VFIO_GROUPS`，您不需要手填。
