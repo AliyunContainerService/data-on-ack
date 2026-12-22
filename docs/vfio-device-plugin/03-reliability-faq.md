@@ -189,3 +189,32 @@ kubelet 才添加放行规则。确认 Pod 是通过 `vfio-dp/gpu` 资源分配�
 
 节点重启后，开机预绑完成、插件注册成功，首帧 `listandwatch initial` 即上报全部健康卡（参考环境实测重启后 4 卡全 Healthy）。
 若重启后卡数不对，先确认预绑是否生效（`lspci` 目标卡 `vfio-pci`、`/dev/vfio/` 有 group 节点），再看 `/devices`。
+
+### FAQ-6：升级 DaemonSet 时报 `livenessProbe...: Forbidden: may not specify more than 1 handler type`
+
+**现象**：把已在运行的 DaemonSet 升级到本版本（liveness 用 `tcpSocket`、readiness 用 `/healthz`）时，
+`kubectl apply` 报：
+
+```
+The DaemonSet "vfio-dp" is invalid: spec.template.spec.containers[0].livenessProbe.tcpSocket:
+Forbidden: may not specify more than 1 handler type
+```
+
+**原因**：不是 manifest 写错。旧版本的 liveness 用的是 `httpGet`，而 `kubectl apply` 走**策略合并**，
+会把旧的 `httpGet` 与新的 `tcpSocket` **同时保留**在同一个探针里；一个探针只能有一种 handler，于是被 API Server 拒绝。
+反方向（旧 `tcpSocket` → 新 `httpGet`）同样会触发。
+
+**怎么办**：改用整体替换，或先删后建。
+
+```bash
+# 方式一：整体替换（推荐，实测可用）
+kubectl -n <NAMESPACE> replace -f manifests/vfio-dp-daemonset.yaml
+
+# 方式二：先删后建；加 --cascade=orphan 可保留正在运行的插件 Pod，避免瞬断
+kubectl -n <NAMESPACE> delete ds vfio-dp --cascade=orphan
+kubectl -n <NAMESPACE> apply -f manifests/vfio-dp-daemonset.yaml
+```
+
+> **说明**
+> 服务端 apply（`--server-side --force-conflicts`）在这种场景下**同样会被拒绝**，不要指望它解决；
+> 探针 handler 类型变更请用 `replace` 或先删后建。
