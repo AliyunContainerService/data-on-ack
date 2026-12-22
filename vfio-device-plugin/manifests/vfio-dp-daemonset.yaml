@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vfio-dp
+  namespace: <NAMESPACE>
+  labels: {app: vfio-dp}
+spec:
+  selector:
+    matchLabels: {app: vfio-dp}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 1}
+  template:
+    metadata:
+      labels: {app: vfio-dp}
+    spec:
+      # 只在「已做 vfio 预绑」的节点上跑。用独立标签，不要复用 ack.node.gpu.schedule，
+      # 这样切换「全直通 / 混合」模式时只改 ACK 的标签，本插件不受影响。
+      #   kubectl label node <node> vfio-dp=enabled --overwrite
+      nodeSelector: {vfio-dp: enabled}
+      priorityClassName: system-node-critical
+      tolerations:
+      - {operator: Exists}
+      terminationGracePeriodSeconds: 10
+      imagePullSecrets: [{name: "<PULL_SECRET>"}]   # 公开镜像可删除本行
+      containers:
+      - name: dp
+        # 镜像形状与文档一致：<REGISTRY>/<NAMESPACE>/vfio-dp:<TAG>；tag 固定 v2.1.0（与本组件 Makefile 的 TAG 一致）
+        image: "<REGISTRY>/<NAMESPACE>/vfio-dp:v2.1.0"
+        imagePullPolicy: IfNotPresent
+        env:
+        - {name: RESOURCE_NAME, value: "vfio-dp/gpu"}
+        - {name: SOCK_NAME, value: "vfio-dp.sock"}
+        - {name: WATCH_PERIOD_SECONDS, value: "5"}
+        - {name: HEALTH_ADDR, value: ":8080"}
+        securityContext:
+          privileged: false
+          runAsUser: 0
+          allowPrivilegeEscalation: false
+          # 仍是非特权容器：drop ALL 之后只补一个 CAP_SYS_ADMIN，
+          # 该能力**仅用于读取完整 PCI 配置空间**做 MSI-X PBA 健康校验
+          # （没有它时内核只返回前 64 字节配置空间，MSI-X 分支无法执行）。
+          # 为什么默认授予：BAR 地址门禁只覆盖「flags 非 0 且 start 为 0」这一类；
+          # 「BAR 起始非 0、但 ReBAR 掉档导致 MSI-X PBA 越界」的坏卡（本项目真实踩过的故障形态）
+          # 在缺少该能力时会被插件报成 Healthy，客户会拿到「插件说健康、VM 起不来」。
+          # 可以去掉：改成 capabilities: {drop: ["ALL"]} 即可，代码侧能力自适应会在配置空间被截断时
+          # 跳过 MSI-X 校验并打一次 Warn，BAR 地址校验仍生效；
+          # 代价是**上面那类 ReBAR 掉档坏卡会被判成健康**，请按自身安全策略权衡。
+          capabilities: {drop: ["ALL"], add: ["SYS_ADMIN"]}
+          readOnlyRootFilesystem: true
+        ports:
+        - {name: health, containerPort: 8080}
+        # liveness 只判「进程与健康端口还活着」：/healthz 在尚未注册到 kubelet 时返回 503，
+        # 拿它做 liveness 会在 kubelet 长时间不可达时把容器反复杀掉重启（重启并不能解决注册问题）。
+        livenessProbe:
+          tcpSocket: {port: 8080}
+          initialDelaySeconds: 10
+          periodSeconds: 20
+          failureThreshold: 3
+        # readiness 才用注册态 /healthz：没注册成功就不 Ready，便于观察与告警，但不触发重启。
+        readinessProbe:
+          httpGet: {path: /healthz, port: 8080}
+          initialDelaySeconds: 3
+          periodSeconds: 10
+        resources:
+          limits: {cpu: "1", memory: 256Mi}
+          requests: {cpu: "50m", memory: 64Mi}
+        volumeMounts:
+        - {mountPath: /var/lib/kubelet/device-plugins, name: dp-dir}
+        - {mountPath: /sys, name: sys, readOnly: true}
+        - {mountPath: /dev/vfio, name: dev-vfio, readOnly: true}
+        # 只读挂宿主 /dev/kvm：插件只 os.Stat 判断节点是否具备 KVM 能力（不 open）。
+        # 不挂的话容器自己的 /dev 里没有 kvm，健康门禁会把所有卡判成 Unhealthy，
+        # 表现为 allocatable=0、业务 Pod 永久 Pending。
+        - {mountPath: /dev/kvm, name: dev-kvm, readOnly: true}
+      volumes:
+      - {name: dp-dir, hostPath: {path: /var/lib/kubelet/device-plugins, type: Directory}}
+      - {name: sys, hostPath: {path: /sys, type: Directory}}
+      - {name: dev-vfio, hostPath: {path: /dev/vfio, type: Directory}}
+      # CharDevice：节点必须已有 /dev/kvm（裸金属 + KVM 已加载）。没有该设备的节点不适合跑直通虚拟机，
+      # Pod 会因挂载失败而不起，属于预期行为。
+      - {name: dev-kvm, hostPath: {path: /dev/kvm, type: CharDevice}}

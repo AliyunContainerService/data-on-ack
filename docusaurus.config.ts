@@ -64,6 +64,7 @@ const config: Config = {
         {to: '/docs/ai-console', label: 'AI 控制台', position: 'left'},
         {to: '/docs/notebook', label: 'Notebook 开发环境', position: 'left'},
         {to: '/docs/ray', label: 'Ray', position: 'left'},
+        {to: '/docs/vfio-device-plugin', label: 'VFIO 直通设备插件', position: 'left'},
         {
           href: 'https://github.com/AliyunContainerService/data-on-ack',
           label: 'GitHub',
@@ -80,6 +81,7 @@ const config: Config = {
             {label: 'AI 控制台', to: '/docs/ai-console'},
             {label: 'Notebook', to: '/docs/notebook'},
             {label: 'Ray', to: '/docs/ray'},
+            {label: 'VFIO 直通设备插件', to: '/docs/vfio-device-plugin'},
           ],
         },
         {
