@@ -143,6 +143,30 @@ kubectl -n <NAMESPACE> exec <DP_POD> -- wget -qO- http://127.0.0.1:8080/devices
 > **说明**
 > 一旦识别为占位端点（上面三个信号），不要在软件层反复尝试，直接安排维护窗口重启。其余健康卡不受影响，业务可先用剩下的卡。
 
+## 红线：不要对直通 GPU 做 ACPI 热拔插
+
+把整卡直通给虚拟机后，**不要**用 QMP `device_del` 摘卡，也不要用 `device_add` 往运行中的虚拟机里补卡。
+需要释放这张卡，请走优雅关机：`SIGTERM` → QMP `system_powerdown` → 等待虚拟机退出。
+
+实测后果（参考环境，内核 `6.6.102`）：即使把 GPU 挂在 `pcie-root-port` 下、`device_del` 被 QEMU 接受，
+宿主内核仍会报 `refcount_t: underflow; use-after-free`，栈为
+`vfio_pci_dma_buf_cleanup → vfio_pci_core_close_device`。随后：
+
+- QEMU 主循环阻塞，QMP 与虚拟机内命令全部超时；
+- 容器无法退出，Pod 长期 `Terminating`；参考环境中 `crictl stop` 与 kubelet 的 KillContainer 均超时；
+- 该内核线程持有 PCI 的 rescan/remove 全局锁，**整节点的热插拔随之瘫痪**：
+  新云盘挂不上（`AttachVolume` 成功但设备不枚举），连 `echo 1 > /sys/bus/pci/rescan` 都会挂住；
+- 连正常 `systemctl reboot` 都会被卡住，最终只能在云侧强制重启实例。
+
+> **警告**
+> **不要强制删除**卡住的 Pod（`kubectl delete pod --force --grace-period=0`）。
+> 原因是：强删只让调度器释放这张卡的分配额度，内核却仍然持有设备；这张卡随后会被分给新虚拟机，
+> 而设备实际不可用。保持 `Terminating` 反而是安全状态——调度器不会把它分给新负载。
+> 清除卡住的内核线程需要维护窗口重启节点。
+
+因此本方案在设计上**不依赖也不提供** GPU 热插拔：卡在虚拟机启动时一次性挂好，释放靠优雅关机。
+设备插件本身也从不 bind/unbind 驱动，两者是同一条边界。
+
 ## IOMMU 组号跨重启会变
 
 实测同一张卡的 IOMMU 组号会变化：参考环境中一张卡在节点重启前被解析为 `grp10`、重启后变为 `grp14`；同一张卡在掉链重枚举期间还出现过 `grp11`。因此**任何脚本、YAML、文档都不得写死组号**：
@@ -200,14 +224,27 @@ The DaemonSet "vfio-dp" is invalid: spec.template.spec.containers[0].livenessPro
 Forbidden: may not specify more than 1 handler type
 ```
 
-**原因**：不是 manifest 写错。旧版本的 liveness 用的是 `httpGet`，而 `kubectl apply` 走**策略合并**，
-会把旧的 `httpGet` 与新的 `tcpSocket` **同时保留**在同一个探针里；一个探针只能有一种 handler，于是被 API Server 拒绝。
-反方向（旧 `tcpSocket` → 新 `httpGet`）同样会触发。
+**原因**：不是 manifest 写错。旧版本的 liveness 用的是 `httpGet`，`kubectl apply` 做合并时把旧的 `httpGet`
+与新的 `tcpSocket` **同时保留**在同一个探针里；一个探针只能有一种 handler，于是被 API Server 拒绝。
+反方向（旧 `tcpSocket` → 新 `httpGet`）在同样缺少该注解时也会触发。
+
+**什么时候会踩到**：当线上对象**没有** `kubectl.kubernetes.io/last-applied-configuration` 注解时最容易踩——
+例如它是用 `kubectl create`、Helm 或某个控制器创建的。此时 `kubectl apply` 缺少三方合并的基准，
+只会把线上对象与新配置两方合并，旧 handler 不会被删掉。报错前通常先看到这条警告：
+
+```
+Warning: resource daemonsets/vfio-dp is missing the kubectl.kubernetes.io/last-applied-configuration
+annotation which is required by kubectl apply. kubectl apply should only be used on resources created
+declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be
+patched automatically.
+```
+
+如果对象本来就是 `kubectl apply` 管的、注解齐全，三方合并会删掉旧 handler，通常不会报这个错。
 
 **怎么办**：改用整体替换，或先删后建。
 
 ```bash
-# 方式一：整体替换（推荐，实测可用）
+# 方式一：整体替换（推荐；已用 server-side dry-run 验证可通过 API Server 校验）
 kubectl -n <NAMESPACE> replace -f manifests/vfio-dp-daemonset.yaml
 
 # 方式二：先删后建；加 --cascade=orphan 可保留正在运行的插件 Pod，避免瞬断
@@ -216,5 +253,6 @@ kubectl -n <NAMESPACE> apply -f manifests/vfio-dp-daemonset.yaml
 ```
 
 > **说明**
-> 服务端 apply（`--server-side --force-conflicts`）在这种场景下**同样会被拒绝**，不要指望它解决；
+> 服务端 apply（`--server-side --force-conflicts`）在这种场景下**同样会被拒绝**，不要指望它解决：
+> `--force-conflicts` 只解决同一字段的归属冲突，不会移除别人写入的另一种 handler。
 > 探针 handler 类型变更请用 `replace` 或先删后建。
