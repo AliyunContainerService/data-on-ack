@@ -4,6 +4,50 @@
 并在 `Allocate` 时返回 `/dev/kvm`、`/dev/vfio/vfio` 与每张卡的 `/dev/vfio/<group>`，
 让 kubelet 放行 device cgroup。业务 Pod 因此可以用 `privileged: false` 运行 KVM 直通虚拟机。
 
+## 部署与使用
+
+前提：目标节点是**裸金属**、IOMMU 已开启、要直通的 GPU 已经绑定 `vfio-pci` 且独占 IOMMU group。
+绑定要在 NVIDIA 驱动加载之前完成（开机预绑），插件本身不做绑定。
+
+```bash
+# 1. 构建并推送镜像
+make image IMG=<REGISTRY>/<NAMESPACE>/vfio-dp TAG=v2.1.0
+make push  IMG=<REGISTRY>/<NAMESPACE>/vfio-dp TAG=v2.1.0
+
+# 2. 给已预绑的节点打标签（插件只在这类节点上跑）
+kubectl label node <NODE_NAME> vfio-dp=enabled --overwrite
+
+# 3. 部署 DaemonSet（先把 <NAMESPACE>/<REGISTRY>/<PULL_SECRET> 换成您的值）
+kubectl -n <NAMESPACE> apply -f manifests/vfio-dp-daemonset.yaml
+
+# 4. 确认资源已上报
+kubectl get node <NODE_NAME> -o jsonpath='{.status.allocatable.vfio-dp\/gpu}{"\n"}'   # capacity 含不健康卡，以 allocatable 为准
+
+# 5. 申请一张卡验证设备注入
+kubectl -n <NAMESPACE> apply -f examples/pod-request-gpu.yaml
+kubectl -n <NAMESPACE> logs vfio-dp-smoke
+```
+
+`Allocate` 会返回 `/dev/kvm`、`/dev/vfio/vfio` 与每张卡的 `/dev/vfio/<group>`，并注入
+`GPU_BDF`、`VFIO_GPU_BDF`、`VFIO_GROUPS`、`GPU_COUNT`；同时把 `NVIDIA_VISIBLE_DEVICES` 置为 `void`，
+关闭 NVIDIA 容器运行时的自动注入，避免与本插件的设备放行冲突。业务 Pod 因此可以用 `privileged: false` 运行。
+
+多卡就写 `vfio-dp/gpu: 2`（或更多）。`Allocate` 对多卡做**原子校验**：任一张卡不可用则整体失败，
+并指明是哪张卡、什么原因，不会出现「拿到一半卡」的情况。
+
+## 与 ACK 原生 GPU 设备插件共存或切换
+
+本插件用**独立资源名** `vfio-dp/gpu` 与**独立节点标签** `vfio-dp=enabled`，
+不复用 `nvidia.com/gpu`，也不复用 `ack.node.gpu.schedule`，因此两者可以在同一节点共存：
+
+| 目标 | 做法 |
+| --- | --- |
+| 同节点一部分卡给直通、一部分给容器计算 | 把要直通的卡预绑到 `vfio-pci`，其余留给 NVIDIA 驱动；本插件只上报前者，ACK 原生插件只上报后者 |
+| 某节点全部卡改回容器计算 | 去掉该节点的 `vfio-dp=enabled` 标签，把卡交回 NVIDIA 驱动；本插件不再在该节点运行 |
+| 换资源名 | 改 DaemonSet 的 `RESOURCE_NAME` 环境变量，同时改业务 Pod 的 `resources` 键名 |
+
+注意：**不要**把 `RESOURCE_NAME` 设成 `nvidia.com/gpu`，两个插件争抢同一资源名会导致上报互相覆盖。
+
 ## 安全边界
 
 - **只读 sysfs**，绝不自行 `bind`/`unbind`。卡的绑定由开机预绑或运维流程负责。
@@ -19,8 +63,8 @@
 1. 驱动为 `vfio-pci`，vendor/class 匹配。
 2. IOMMU group 存在且 viable（组内其他设备必须无驱动或同样绑 vfio-pci/pci-stub）。
 3. `/dev/vfio/<group>` 与 `/dev/kvm` 设备节点存在。
-4. **BAR 地址门禁**：读 sysfs 的 `resource`，已实现的内存 BAR（`IORESOURCE_MEM`）地址不得为 0。
-   这一项**在任何权限下都生效**，不需要 capability。
+4. **BAR 地址门禁**：读 sysfs 的 `resource`，凡是已实现的 BAR（flags 非 0）起始地址不得为 0；
+   判据是「flags≠0 且 start==0 即坏」，不看 end，也不限于内存 BAR。这一项**在任何权限下都生效**，不需要 capability。
 5. **MSI-X PBA 校验（能力自适应）**：读 `config` 走 capability 链表，确认 PBA 引用的 BAR 已分配，
    且 `offset + 8` 不超过该 BAR 大小。
 

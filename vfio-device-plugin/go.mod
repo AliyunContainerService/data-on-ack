@@ -1,4 +1,4 @@
-module github.com/AliyunContainerService/data-on-ack/windows-gpu-vm/vfio-dp
+module github.com/AliyunContainerService/data-on-ack/vfio-device-plugin
 
 go 1.23
 

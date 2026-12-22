@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: vfio-dp
-  namespace: gpu-win-test
+  namespace: <NAMESPACE>
   labels: {app: vfio-dp}
 spec:
   selector:
@@ -16,8 +16,8 @@ spec:
     spec:
       # 只在「已做 vfio 预绑」的节点上跑。用独立标签，不要复用 ack.node.gpu.schedule，
       # 这样切换「全直通 / 混合」模式时只改 ACK 的标签，本插件不受影响。
-      #   kubectl label node <node> winvm-vfio=enabled --overwrite
-      nodeSelector: {winvm-vfio: enabled}
+      #   kubectl label node <node> vfio-dp=enabled --overwrite
+      nodeSelector: {vfio-dp: enabled}
       priorityClassName: system-node-critical
       tolerations:
       - {operator: Exists}
@@ -25,7 +25,7 @@ spec:
       imagePullSecrets: [{name: "<PULL_SECRET>"}]   # 公开镜像可删除本行
       containers:
       - name: dp
-        # 镜像形状与文档一致：<REGISTRY>/<NAMESPACE>/vfio-dp:<TAG>；tag 固定 v2.1.0（与 vfio-dp/Makefile 的 TAG 一致）
+        # 镜像形状与文档一致：<REGISTRY>/<NAMESPACE>/vfio-dp:<TAG>；tag 固定 v2.1.0（与本组件 Makefile 的 TAG 一致）
         image: "<REGISTRY>/<NAMESPACE>/vfio-dp:v2.1.0"
         imagePullPolicy: IfNotPresent
         env:
@@ -69,7 +69,14 @@ spec:
         - {mountPath: /var/lib/kubelet/device-plugins, name: dp-dir}
         - {mountPath: /sys, name: sys, readOnly: true}
         - {mountPath: /dev/vfio, name: dev-vfio, readOnly: true}
+        # 只读挂宿主 /dev/kvm：插件只 os.Stat 判断节点是否具备 KVM 能力（不 open）。
+        # 不挂的话容器自己的 /dev 里没有 kvm，健康门禁会把所有卡判成 Unhealthy，
+        # 表现为 allocatable=0、业务 Pod 永久 Pending。
+        - {mountPath: /dev/kvm, name: dev-kvm, readOnly: true}
       volumes:
       - {name: dp-dir, hostPath: {path: /var/lib/kubelet/device-plugins, type: Directory}}
       - {name: sys, hostPath: {path: /sys, type: Directory}}
       - {name: dev-vfio, hostPath: {path: /dev/vfio, type: Directory}}
+      # CharDevice：节点必须已有 /dev/kvm（裸金属 + KVM 已加载）。没有该设备的节点不适合跑直通虚拟机，
+      # Pod 会因挂载失败而不起，属于预期行为。
+      - {name: dev-kvm, hostPath: {path: /dev/kvm, type: CharDevice}}
