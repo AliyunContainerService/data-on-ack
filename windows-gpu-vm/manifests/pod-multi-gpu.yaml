@@ -1,0 +1,54 @@
+# 单台 VM 直通 2 张 GPU。占位符统一 <UPPER_SNAKE> 形状并加引号，apply 前全部替换：
+#   <NODE_NAME> 目标节点 hostname（kubectl get nodes）  <IMAGE> VM 容器镜像
+#   <PULL_SECRET> 私有仓库拉取凭据名（公开镜像可删该行）  <WORK_DIR> 宿主工作目录（放 OVMF_VARS）
+apiVersion: v1
+kind: Pod
+metadata:
+  name: winvm-2gpu
+  namespace: gpu-win-test
+  labels: {app: winvm}
+spec:
+  nodeSelector: {kubernetes.io/hostname: "<NODE_NAME>"}
+  restartPolicy: Never
+  # 宽限期单一来源 = launch-winvm.sh 的 SHUTDOWN_WAIT(90s) + SIGTERM→SIGKILL 升级余量(30s) = 120。
+  # 太短会在 guest 关完前强杀 QEMU，显著增加 GPU 掉链风险。查当前值：bash launch-winvm.sh --print-grace
+  terminationGracePeriodSeconds: 120
+  imagePullSecrets: [{name: "<PULL_SECRET>"}]   # 公开镜像可删除本行
+  containers:
+  - name: sandbox
+    image: "<IMAGE>"
+    imagePullPolicy: IfNotPresent
+    command: ["/bin/bash", "/opt/winvm/launch-winvm.sh"]
+    env:
+    - {name: VM_NAME, value: "winvm-2gpu"}
+    - {name: INSTANCE_INDEX, value: "0"}
+    - {name: VCPUS, value: "16"}
+    - {name: MEM_GIB, value: "32"}
+    - {name: DISKS, value: "/dev/cloudsys"}
+    - {name: BOOT_TIMING, value: "1"}
+    - {name: SHUTDOWN_WAIT, value: "90"}   # 与上面宽限期同源；改这里要同步 terminationGracePeriodSeconds
+    securityContext:
+      privileged: false
+      runAsUser: 0
+      capabilities:
+        add: ["SYS_ADMIN", "SYS_RAWIO", "NET_ADMIN", "IPC_LOCK", "SYS_RESOURCE"]
+    resources:
+      limits: {vfio-dp/gpu: 2, cpu: "20", memory: 48Gi}
+      requests: {vfio-dp/gpu: 2, cpu: "16", memory: 40Gi}
+    volumeDevices:
+    - {name: cloudsys, devicePath: /dev/cloudsys}
+    volumeMounts:
+    - {mountPath: /opt/winvm, name: launch}
+    - {mountPath: /work, name: work}
+  volumes:
+  - {name: launch, configMap: {name: winvm-launch}}
+  - {name: work, hostPath: {path: "<WORK_DIR>", type: Directory}}
+  - name: cloudsys
+    ephemeral:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          volumeMode: Block
+          storageClassName: alicloud-disk-topology-alltype
+          resources: {requests: {storage: 128Gi}}
+          dataSource: {name: winvm-sys-snap, kind: VolumeSnapshot, apiGroup: snapshot.storage.k8s.io}

@@ -1,0 +1,26 @@
+# 开机预绑单元：先把 /etc/winvm/vfio-bdfs.conf 里的 GPU 交给 vfio-pci，再收尾加载 nvidia 驱动。
+# 本单元会写 sysfs（disable_idle_d3 / driver_override / drivers_probe），**不是只读操作**。
+#
+# 安装（在目标节点上执行）：
+#   install -m 0755 vfio-prebind.sh /usr/local/bin/vfio-prebind.sh
+#   install -m 0644 vfio-prebind.service /etc/systemd/system/vfio-prebind.service
+#   systemctl daemon-reload && systemctl enable --now vfio-prebind.service
+#
+# 前提：内核 cmdline 已 blacklist nvidia（见 vfio-prebind.sh --help），否则 udev 会抢先把卡绑给 nvidia。
+# 换卡路径或改预绑列表：改 /etc/winvm/vfio-bdfs.conf 后重启节点；运行时换绑会因监控进程持卡而死锁。
+[Unit]
+Description=Prebind selected GPUs to vfio-pci before loading the NVIDIA driver
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=nvidia-persistenced.service kubelet.service containerd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 用 /bin/bash 显式解释，避免脚本漏了可执行位导致单元启动失败
+ExecStart=/bin/bash /usr/local/bin/vfio-prebind.sh
+Environment=VFIO_BDF_CONF=/etc/winvm/vfio-bdfs.conf
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

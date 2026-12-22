@@ -1,0 +1,42 @@
+# 给母盘打快照。母盘 PVC 必须处于 Bound 且虚拟机已干净关机，快照才是一致的。
+# 本文件只放「母盘 PVC + 快照」，对应开源仓 manifests/snapshot-and-clone.yaml 的快照部分；
+# 克隆出的单卡 Pod 见 manifests/pod-single-gpu.yaml（单一来源，勿在此重复同一个 Pod）。
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: winvm-sys-snap
+  namespace: gpu-win-test
+spec:
+  volumeSnapshotClassName: alibabacloud-disk-snapshot
+  source:
+    persistentVolumeClaimName: winvm-sys
+---
+# 母盘 PVC（示例：静态绑定一块已有的云盘）。
+# <PV_NAME> 填**绑定该云盘的 PV 名**（kubectl get pv 查），**不是云盘 ID**：
+# 云盘 ID 写在静态 PV 的 spec.csi.volumeHandle 里。静态 PV 示例：
+#   apiVersion: v1
+#   kind: PersistentVolume
+#   metadata: {name: <PV_NAME>}
+#   spec:
+#     capacity: {storage: 128Gi}
+#     accessModes: ["ReadWriteOnce"]
+#     volumeMode: Block
+#     persistentVolumeReclaimPolicy: Retain
+#     storageClassName: alicloud-disk-topology-alltype
+#     csi:
+#       driver: diskplugin.csi.alibabacloud.com
+#       volumeHandle: "<DISK_ID>"        # ← 云盘 ID 在这里（控制台云盘列表或 CLI 查）
+# 若母盘走动态供给（由 StorageClass 新建云盘），删掉下面的 volumeName 一行即可。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: winvm-sys
+  namespace: gpu-win-test
+spec:
+  accessModes: ["ReadWriteOnce"]
+  volumeMode: Block
+  storageClassName: alicloud-disk-topology-alltype
+  volumeName: "<PV_NAME>"
+  resources:
+    requests:
+      storage: 128Gi

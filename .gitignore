@@ -76,3 +76,6 @@ kube-configs/
 
 # Compiled python cache files
 __pycache__
+
+# windows-gpu-vm 本地构建产物
+windows-gpu-vm/vfio-dp/bin/

@@ -64,6 +64,7 @@ const config: Config = {
         {to: '/docs/ai-console', label: 'AI 控制台', position: 'left'},
         {to: '/docs/notebook', label: 'Notebook 开发环境', position: 'left'},
         {to: '/docs/ray', label: 'Ray', position: 'left'},
+        {to: '/docs/windows-gpu-vm', label: 'Windows GPU 虚拟机', position: 'left'},
         {
           href: 'https://github.com/AliyunContainerService/data-on-ack',
           label: 'GitHub',
@@ -80,6 +81,7 @@ const config: Config = {
             {label: 'AI 控制台', to: '/docs/ai-console'},
             {label: 'Notebook', to: '/docs/notebook'},
             {label: 'Ray', to: '/docs/ray'},
+            {label: 'Windows GPU 虚拟机', to: '/docs/windows-gpu-vm'},
           ],
         },
         {

@@ -1,0 +1,78 @@
+# 云盘克隆 + 生命周期：Generic Ephemeral Volume（随 Pod 生，随 Pod 死）
+#
+# 关键点：
+# 1. volumes[].ephemeral.volumeClaimTemplate 里写 dataSource 指向 VolumeSnapshot；
+#    Pod 创建时 CSI 从快照克隆出一块**新云盘**，PVC 名字固定为 <podName>-<volumeName>，
+#    并带 Pod 的 ownerReference。
+# 2. StorageClass reclaimPolicy=Delete → Pod 删除 → PVC 删除 → PV 删除 → **云盘删除**。
+# 3. volumeMode: Block + volumeDevices：把云盘作为裸块设备给 QEMU，性能最好（不经过文件系统）。
+# 4. volumeBindingMode=WaitForFirstConsumer 的 SC 保证盘与 Pod 落在同一可用区。
+#
+# 用法：改 metadata.name 就能再起一台，互不影响（各自独立克隆盘）。
+#
+# 单一来源：本文件是「单卡直通 + 快照克隆盘」Pod 的唯一定义，对应开源仓 manifests/pod-single-gpu.yaml。
+# 母盘 PVC 与快照见 manifests/snapshot-and-clone.yaml，
+# **不要**把同一个 Pod 再复制到快照文件里，避免两处维护产生分叉。
+#
+# 占位符：<NODE_NAME> 节点 hostname  <IMAGE> VM 镜像  <PULL_SECRET> 拉取凭据  <WORK_DIR> 宿主工作目录
+apiVersion: v1
+kind: Pod
+metadata:
+  name: winvm-clone-a
+  namespace: gpu-win-test
+  labels: {app: winvm, winvm-role: clone-test}
+spec:
+  nodeSelector: {kubernetes.io/hostname: "<NODE_NAME>"}
+  restartPolicy: Never
+  # 宽限期单一来源 = launch-winvm.sh 的 SHUTDOWN_WAIT(90s) + 升级余量(30s) = 120；
+  # 太短会强杀 QEMU 并增加 GPU 掉链风险。查当前值：bash launch-winvm.sh --print-grace
+  terminationGracePeriodSeconds: 120
+  imagePullSecrets: [{name: "<PULL_SECRET>"}]   # 公开镜像可删除本行
+  containers:
+  - name: sandbox
+    image: "<IMAGE>"
+    imagePullPolicy: IfNotPresent
+    command: ["/bin/bash", "/opt/winvm/launch-winvm.sh"]
+    env:
+    - {name: VM_NAME, value: "clone-a"}
+    - {name: INSTANCE_INDEX, value: "0"}
+    - {name: BOOT_TIMING, value: "1"}
+    - {name: VCPUS, value: "16"}
+    - {name: MEM_GIB, value: "32"}
+    - {name: DISKS, value: "/dev/cloudsys"}
+    - {name: SHUTDOWN_WAIT, value: "90"}   # 与上面宽限期同源；改这里要同步 terminationGracePeriodSeconds
+    # GPU_BDF / VFIO_GROUPS 由 vfio-dp 的 Allocate 注入，不在这里写死
+    securityContext:
+      privileged: false
+      runAsUser: 0
+      capabilities:
+        add: ["SYS_ADMIN", "SYS_RAWIO", "NET_ADMIN", "IPC_LOCK", "SYS_RESOURCE"]
+    resources:
+      limits: {vfio-dp/gpu: 1, cpu: "20", memory: 48Gi}
+      requests: {vfio-dp/gpu: 1, cpu: "16", memory: 40Gi}
+    volumeDevices:
+    - {name: cloudsys, devicePath: /dev/cloudsys}
+    volumeMounts:
+    - {mountPath: /opt/winvm, name: launch}
+    - {mountPath: /work, name: work}
+  volumes:
+  - name: launch
+    configMap: {name: winvm-launch}
+  - name: work
+    hostPath: {path: "<WORK_DIR>", type: Directory}
+  - name: cloudsys
+    ephemeral:
+      volumeClaimTemplate:
+        metadata:
+          labels: {app: winvm, winvm-disk: sys-clone}
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          volumeMode: Block
+          storageClassName: alicloud-disk-topology-alltype
+          resources:
+            requests:
+              storage: 128Gi     # 必须 ≥ 快照 restoreSize
+          dataSource:
+            name: winvm-sys-snap
+            kind: VolumeSnapshot
+            apiGroup: snapshot.storage.k8s.io
