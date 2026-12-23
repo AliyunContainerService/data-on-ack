@@ -102,8 +102,8 @@ NVIDIA_VISIBLE_DEVICES=void
 
 | 模式 | 卡的驱动 | 运行的插件 | 可调度资源 |
 | --- | --- | --- | --- |
-| **全直通** | **全部 GPU** 绑 `vfio-pci` | 仅本插件（节点打 `vfio-dp=enabled`） | 只有 `vfio-dp/gpu` |
-| **全容器计算** | 全部 GPU 绑 `nvidia` | 仅 ACK 原生插件 | 只有 `nvidia.com/gpu` |
+| **A：全直通** | **全部 GPU** 绑 `vfio-pci` | 仅本插件（节点打 `vfio-dp=enabled`） | 只有 `vfio-dp/gpu` |
+| **B：全容器计算** | 全部 GPU 绑 `nvidia` | 仅 ACK 原生插件 | 只有 `nvidia.com/gpu` |
 
 本插件用独立资源名 `vfio-dp/gpu` 与独立节点标签 `vfio-dp=enabled`，不复用 `nvidia.com/gpu`，
 也不复用 `ack.node.gpu.schedule`，这样切换时只动本插件的标签，不影响 ACK 侧配置。
@@ -113,20 +113,20 @@ NVIDIA_VISIBLE_DEVICES=void
 
 ```mermaid
 flowchart LR
-  subgraph A["模式 A：全容器计算"]
-    A1["全部卡绑 nvidia"]
-    A2["仅 ACK 原生插件"]
-    A3["可调度：nvidia.com/gpu"]
+  subgraph A["模式 A：全直通"]
+    A1["全部卡绑 vfio-pci"]
+    A2["仅 vfio-dp（vfio-dp=enabled）"]
+    A3["可调度：vfio-dp/gpu"]
     A1 --> A2 --> A3
   end
-  subgraph B["模式 B：全直通"]
-    B1["全部卡绑 vfio-pci"]
-    B2["仅 vfio-dp（vfio-dp=enabled）"]
-    B3["可调度：vfio-dp/gpu"]
+  subgraph B["模式 B：全容器计算"]
+    B1["全部卡绑 nvidia"]
+    B2["仅 ACK 原生插件"]
+    B3["可调度：nvidia.com/gpu"]
     B1 --> B2 --> B3
   end
-  A ---|"预绑清单写入全部卡 + 打 vfio-dp=enabled + 重启"| B
-  B ---|"清空预绑清单 + 去掉 vfio-dp=enabled + 重启"| A
+  B ---|"预绑清单写入全部卡 + 打 vfio-dp=enabled + 重启"| A
+  A ---|"清空预绑清单 + 去掉 vfio-dp=enabled + 重启"| B
 ```
 
 切换做法：
