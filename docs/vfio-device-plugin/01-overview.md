@@ -18,7 +18,7 @@ title: 概述与部署
 - 分配时自动拿到 `/dev/kvm`、`/dev/vfio/vfio` 与每张卡的 `/dev/vfio/<group>`，kubelet 放行 device cgroup。
 - 无需特权容器：出厂部署 `privileged: false`，仅按健康校验需要授予最小能力。
 - 多卡原子分配：申请 N 张卡时，任一张不可用则整体失败并指明原因，不会「拿到一半卡」。
-- 与 ACK 原生 GPU 设备插件用不同资源名、不同节点标签，可在同一节点共存或切换。
+- 与 ACK 原生 GPU 设备插件用不同资源名、不同节点标签，便于在「全直通」与「全容器计算」两种**互斥**模式间切换。
 
 ### 适用与不适用
 
@@ -55,13 +55,13 @@ sequenceDiagram
 | --- | --- | --- |
 | 裸金属节点 | 直通依赖 IOMMU 与设备独占，普通虚拟化实例不具备 | ECS 实例规格为 `ebm` 系列 |
 | IOMMU 已开启 | 没有 IOMMU 就没有隔离的 device group，无法安全直通 | 节点上 `ls /sys/kernel/iommu_groups` 有内容；`dmesg \| grep -i -E 'DMAR\|AMD-Vi'` 有启用记录 |
-| 目标卡已绑 `vfio-pci` | 插件只上报绑定到 `vfio-pci` 的卡 | `lspci -Dnnk -s <BDF>` 的 `Kernel driver in use: vfio-pci` |
+| **全部 GPU** 已绑 `vfio-pci` | 本方案不支持混合部署：一个节点要么全部直通、要么全部容器计算 | `lspci -Dnnk -s <BDF>` 的 `Kernel driver in use: vfio-pci` |
 | 每张卡独占一个 IOMMU group | 组内有其他设备时须一起处理，否则 group 不可用 | `ls /sys/bus/pci/devices/<BDF>/iommu_group/devices/` 只有目标卡 |
-| 开机预绑（早于 NVIDIA 驱动加载） | 监控/巡检类常驻进程会先持有 NVIDIA 设备节点，运行时再解绑会阻塞 | 重启后 `lspci` 目标卡仍是 `vfio-pci`，且 `nvidia-smi` 看不到这些卡 |
+| 开机预绑**全部卡**（早于 NVIDIA 驱动加载） | 监控/巡检类常驻进程会先持有 NVIDIA 设备节点，运行时再解绑会阻塞；只绑部分卡会形成不支持的混合形态 | 重启后 `lspci` 目标卡仍是 `vfio-pci`，且 `nvidia-smi` 看不到这些卡 |
 | `/dev/kvm` 可用 | KVM 不可用时直通没有意义 | 节点上 `ls -l /dev/kvm` 存在且是字符设备 |
 
 > **说明**
-> 「开机预绑」指在 NVIDIA 驱动加载之前，用 `driver_override` 把目标卡交给 `vfio-pci`，
+> 「开机预绑」指在 NVIDIA 驱动加载之前，用 `driver_override` 把**节点上全部 GPU**交给 `vfio-pci`，
 > 并阻止 udev 抢先加载 NVIDIA 驱动。具体预绑实现由您的节点初始化流程负责，本组件不再随仓提供预绑脚本。
 > 判断预绑是否成功：重启后目标卡 `Kernel driver in use: vfio-pci`、`/dev/vfio/` 下出现对应 group 节点。
 

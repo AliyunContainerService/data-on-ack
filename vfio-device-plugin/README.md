@@ -35,15 +35,18 @@ kubectl -n <NAMESPACE> logs vfio-dp-smoke
 多卡就写 `vfio-dp/gpu: 2`（或更多）。`Allocate` 对多卡做**原子校验**：任一张卡不可用则整体失败，
 并指明是哪张卡、什么原因，不会出现「拿到一半卡」的情况。
 
-## 与 ACK 原生 GPU 设备插件共存或切换
+## 两种互斥的节点模式与切换
 
-本插件用**独立资源名** `vfio-dp/gpu` 与**独立节点标签** `vfio-dp=enabled`，
-不复用 `nvidia.com/gpu`，也不复用 `ack.node.gpu.schedule`，因此两者可以在同一节点共存：
+**同一节点不支持两种 GPU 资源并存。** 一个节点只能是：**全直通**（全部 GPU 绑 `vfio-pci`，只有 `vfio-dp/gpu`），
+或**全容器计算**（全部 GPU 绑 `nvidia`，只有 `nvidia.com/gpu`）。
+
+本插件用独立资源名 `vfio-dp/gpu` 与独立节点标签 `vfio-dp=enabled`，不复用 `nvidia.com/gpu`，
+也不复用 `ack.node.gpu.schedule`，切换时只动本插件的标签；但资源名独立**不代表可以混合部署**。
 
 | 目标 | 做法 |
 | --- | --- |
-| 同节点一部分卡给直通、一部分给容器计算 | 把要直通的卡预绑到 `vfio-pci`，其余留给 NVIDIA 驱动；本插件只上报前者，ACK 原生插件只上报后者 |
-| 某节点全部卡改回容器计算 | 去掉该节点的 `vfio-dp=enabled` 标签，把卡交回 NVIDIA 驱动；本插件不再在该节点运行 |
+| 节点改为**全直通** | 预绑清单写入**全部 GPU 的 BDF**，装好预绑服务，打 `vfio-dp=enabled` 标签，重启节点 |
+| 节点改回**全容器计算** | 清空预绑清单、去掉 `vfio-dp=enabled` 标签，重启节点让卡交回 NVIDIA 驱动 |
 | 换资源名 | 改 DaemonSet 的 `RESOURCE_NAME` 环境变量，同时改业务 Pod 的 `resources` 键名 |
 
 注意：**不要**把 `RESOURCE_NAME` 设成 `nvidia.com/gpu`，两个插件争抢同一资源名会导致上报互相覆盖。

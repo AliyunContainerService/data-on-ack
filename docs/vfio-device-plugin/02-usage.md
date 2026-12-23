@@ -5,7 +5,7 @@ title: 使用与调度模式切换
 
 ## 使用与调度模式切换
 
-本页说明业务 Pod 如何申请直通卡、分配时注入了什么，以及如何与 ACK 原生 GPU 设备插件共存或切换。
+本页说明业务 Pod 如何申请直通卡、分配时注入了什么，以及节点在「全直通」与「全容器计算」两种互斥模式之间如何切换。
 
 ## 申请直通卡
 
@@ -96,58 +96,59 @@ NVIDIA_VISIBLE_DEVICES=void
 **失败怎么办**：设备节点缺失或变量为「未注入」，说明 Allocate 没成功——查 `/devices` 卡状态与插件日志；
 容器内访问设备报 EPERM，确认是用本插件分配而非仅 hostPath 挂载。
 
-## 与 ACK 原生 GPU 设备插件共存或切换
+## 两种互斥的节点模式与切换
 
-本插件用**独立资源名** `vfio-dp/gpu` 与**独立节点标签** `vfio-dp=enabled`，
-不复用 `nvidia.com/gpu`，也不复用 `ack.node.gpu.schedule`，因此两者可在同一节点共存。
+**同一节点不支持两种 GPU 资源并存。** 一个节点只能是下面两种形态之一：
 
-**图 2：与 ACK 原生插件的共存与切换。** 这张图说明三种模式下卡的驱动归属、运行的插件与可调度资源。
+| 模式 | 卡的驱动 | 运行的插件 | 可调度资源 |
+| --- | --- | --- | --- |
+| **A：全直通** | **全部 GPU** 绑 `vfio-pci` | 仅本插件（节点打 `vfio-dp=enabled`） | 只有 `vfio-dp/gpu` |
+| **B：全容器计算** | 全部 GPU 绑 `nvidia` | 仅 ACK 原生插件 | 只有 `nvidia.com/gpu` |
+
+本插件用独立资源名 `vfio-dp/gpu` 与独立节点标签 `vfio-dp=enabled`，不复用 `nvidia.com/gpu`，
+也不复用 `ack.node.gpu.schedule`，这样切换时只动本插件的标签，不影响 ACK 侧配置。
+但**资源名独立不等于可以混合部署**：请不要把一部分卡留给 NVIDIA 驱动、另一部分做直通。
+
+**图 2：两种互斥模式与切换。** 这张图说明两种模式下卡的驱动归属、运行的插件与可调度资源。
 
 ```mermaid
 flowchart LR
-  subgraph A["模式 A：常规 GPU 容器"]
-    A1["全部卡绑 nvidia"]
-    A2["仅 ACK 原生插件"]
-    A3["可调度：nvidia.com/gpu"]
+  subgraph A["模式 A：全直通"]
+    A1["全部卡绑 vfio-pci"]
+    A2["仅 vfio-dp（vfio-dp=enabled）"]
+    A3["可调度：vfio-dp/gpu"]
     A1 --> A2 --> A3
   end
-  subgraph B["模式 B：全直通"]
-    B1["目标卡绑 vfio-pci"]
-    B2["仅 vfio-dp（vfio-dp=enabled）"]
-    B3["可调度：vfio-dp/gpu"]
+  subgraph B["模式 B：全容器计算"]
+    B1["全部卡绑 nvidia"]
+    B2["仅 ACK 原生插件"]
+    B3["可调度：nvidia.com/gpu"]
     B1 --> B2 --> B3
   end
-  subgraph C["模式 C：混合"]
-    C1["部分 nvidia + 部分 vfio-pci"]
-    C2["两个插件共存（资源名不同）"]
-    C3["两种资源都可调度"]
-    C1 --> C2 --> C3
-  end
-  A ---|"把部分卡预绑 vfio-pci 并打 vfio-dp=enabled"| C
-  C ---|"去掉 vfio-dp 标签，卡交回 nvidia"| A
-  B ---|"卡交回 nvidia，去掉 vfio-dp 标签"| A
+  B ---|"预绑清单写入全部卡 + 打 vfio-dp=enabled + 重启"| A
+  A ---|"清空预绑清单 + 去掉 vfio-dp=enabled + 重启"| B
 ```
 
-三种做法：
+切换做法：
 
 | 目标 | 做法 |
 | --- | --- |
-| 同节点一部分卡给直通、一部分给容器计算（模式 C） | 把要直通的卡预绑到 `vfio-pci`，其余留给 NVIDIA 驱动；本插件只上报前者，ACK 原生插件只上报后者 |
-| 某节点全部卡改回容器计算（模式 A） | 去掉该节点的 `vfio-dp=enabled` 标签，把卡交回 NVIDIA 驱动；本插件不再在该节点运行 |
+| 节点改为**全直通** | 预绑清单写入**全部 GPU 的 BDF**（`lspci -Dn -d 10de:` 全量），装好预绑服务，打 `vfio-dp=enabled` 标签，重启节点 |
+| 节点改回**全容器计算** | 清空预绑清单、去掉 `vfio-dp=enabled` 标签，重启节点让卡交回 NVIDIA 驱动 |
 | 换资源名 | 改 DaemonSet 的 `RESOURCE_NAME` 环境变量，同时改业务 Pod 的 `resources` 键名 |
 
-核对两种资源数量（混合模式参考输出，4 张直通 + 4 张容器）：
+核对结果（全直通模式的参考输出，8 张卡）：
 
 ```bash
 kubectl get node <NODE_NAME> -o json | \
   python3 -c "import json,sys;n=json.load(sys.stdin);print('capacity   ',{k:v for k,v in n['status']['capacity'].items() if 'gpu' in k});print('allocatable',{k:v for k,v in n['status']['allocatable'].items() if 'gpu' in k})"
-# 期望：两行都是 {'nvidia.com/gpu': '4', 'vfio-dp/gpu': '4'}
+# 期望：两行都是 {'vfio-dp/gpu': '8'}，且 nvidia.com/gpu 为 0 或不再出现
 # capacity 含不健康设备，allocatable 才是可分配数；两者不一致说明有卡被判 Unhealthy
 ```
 
 > **警告**
 > **不要**把 `RESOURCE_NAME` 设成 `nvidia.com/gpu`。同一节点同一资源名不能有两个设备插件，
-> 争抢同名资源会导致上报互相覆盖。共存靠资源名不同，不要改 ACK 插件的资源名。
+> 争抢同名资源会导致上报互相覆盖。
 
 > **说明**
 > 直通出去的卡对 NVML 不可见，不计入 `nvidia.com/gpu`；节点巡检可能报卡数不符或 `NvidiaDeviceLost`，属预期现象。
