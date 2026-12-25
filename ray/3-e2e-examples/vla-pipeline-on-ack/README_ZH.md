@@ -1,63 +1,56 @@
-# VLA管线Demo
+# 在 ACK 上使用 Ray 构建 VLA 训练数据集
 
-# 简介
+## 背景
 
-机器人在物理环境中实现自主操作，不仅依赖环境感知能力，还需要形成涵盖任务目标理解、环境状态预测与动作执行的完整闭环。相较于数字空间，真实环境具有更强的不确定性。遮挡、光照变化、物体形变以及相机运动等因素，均可能导致相同操作呈现不同的观测结果与状态变化。视觉—语言—动作模型（Vision-Language-Action，VLA）旨在解决此类问题，其训练通常需要以动作片段为单位组织的视频数据，并结合三维手部状态、相机运动轨迹及自然语言指令等信号。
+机器人在物理环境中自主操作，除了感知环境，还需要形成任务目标理解、环境状态预测和动作执行的完整闭环。与数字空间相比，真实环境的不确定性更强：遮挡、光照变化、物体形变和相机运动都可能让同一个操作产生不同的观测结果和状态变化。视觉-语言-动作（Vision-Language-Action，VLA）模型用于解决这类问题。训练 VLA 模型的数据通常以动作片段为单位组织，并附带三维手部状态、相机运动轨迹和自然语言指令等信号。
 
-训练数据获取是制约 VLA 模型规模化发展的关键瓶颈。真实机器人数据采集能够提供较高精度的状态与动作信息，但其规模受到硬件成本、实验场地、安全要求及人工标注开销的显著限制。互联网视频具有较大的数据规模和丰富的场景覆盖范围，但通常缺乏精确的三维状态、相机运动信息及结构化动作表征。第一视角人类视频（Egocentric Human Videos）为解决上述矛盾提供了一种可行的数据来源。此类视频可通过可穿戴设备进行规模化采集，其观察视角与机器人的第一视角感知具有较高一致性，并能够自然记录操作者的双手运动及其与环境物体的交互过程。通过从视频中恢复相机位姿、场景深度、双手三维姿态及动作语义信息，可进一步构建完整的观测—动作轨迹，为 VLA 模型的预训练与下游任务适配提供结构化数据基础。
+数据来源是限制 VLA 模型规模化的主要瓶颈。使用真实机器人采集数据可以获得较高精度的状态与动作信息，但规模受硬件成本、实验场地、安全要求和人工标注开销的限制。互联网视频规模大、场景覆盖广，但通常缺少精确的三维状态、相机运动信息和结构化动作描述。第一视角人类视频（Egocentric Human Videos）可以弥补这一差距：这类视频可以用可穿戴设备规模化采集，视角与机器人的第一视角感知高度一致，并且自然记录了双手运动以及双手与环境物体的交互过程。从视频中恢复相机位姿、场景深度、双手三维姿态和动作语义之后，即可构建完整的观测-动作轨迹，为 VLA 模型的预训练和下游任务适配提供结构化数据。
 
-VITRA 是一种机器人操作视觉—语言—动作（VLA）模型预训练方法，使用大量未经脚本设计的真实生活人类手部活动视频。VITRA 将人手视为机器人末端执行器，并证明：无需任何人工标注，即可将“自然场景中”的第一视角人类视频转换为与现有机器人 VLA 训练数据在任务粒度和标签形式上完全对齐的数据格式。本文参考 VITRA 论文的技术路线，将其中的核心环节封装为RayData map\_batches，在阿里云 ACK 的 Ray 环境中，将第一视角人类视频转化为 LeRobotDataset v2.0 格式的训练数据。整条链路使用 CPU 完成视频裁切和动作分割，在 GPU 上通过 Ray GPU Actor 加载 HaWoR、MoGe-2 和 MegaSAM 模型完成三维重建，最终输出符合 LeRobot v2.0 格式的标准化 VLA 训练数据集。
+VITRA 是一种面向机器人操作的 VLA 模型预训练方法，使用大量未经脚本编排的真实生活手部活动视频。VITRA 把人手的运动视为机器人末端执行器的运动，并证明无需人工标注即可把自然场景中采集的第一视角人类视频转换为与现有机器人 VLA 训练数据在任务粒度和标签形式上对齐的数据格式。
 
-# 整体流程
+本文参考 VITRA 的技术路线，把其中的核心环节封装为 Ray Data 的 `map_batches` 操作，在 ACK 的 Ray 环境中把第一视角人类视频转换为 LeRobotDataset v2.0 格式的训练数据。视频裁切和动作分割在 CPU 上完成；三维重建在 GPU 上通过 Ray GPU Actor 加载 HaWoR、MoGe-2 和 MegaSAM 模型完成。最终输出符合 LeRobot v2.0 格式的标准化 VLA 训练数据集。
 
-接下来将逐步分解如何通过 Ray on ACK 方案跑具身智能场景 VLA 数据管线：
+## 整体流程
 
-1.  准备 ACK 集群（已有集群可跳过创建）+ 托管 ack-kuberay 组件安装
+下面按顺序介绍如何在 ACK 上使用 Ray 运行具身智能场景的 VLA 数据管线：
 
-2.  模型和数据集准备
-
-3.  ACK 集群 PV/PVC 准备
-
-4.  Ray VLA 业务镜像构建
-
-5.  基于 Ray Data + data juicer 的VLA 业务代码
-
-6.  构建并提交 RayJob CR
-
-7.  RayJob /RayCluster dashboard 访问/可观测
-
-8.  构建产物查看
-
-9.  业务代码调试 算子优化，重新走 5 流程
-
+1. 准备 ACK 集群并安装 KubeRay Operator 组件，已有集群时可跳过创建集群。
+2. 准备模型和数据集，并上传到 OSS。
+3. 在集群中准备 PV、PVC 和 Secret。
+4. 构建 Ray VLA 镜像并推送到镜像仓库。
+5. 使用 Ray Data 和 Data-Juicer 实现 VLA 业务代码。
+6. 构建并提交 RayJob。
+7. 访问和观测 RayJob 与 RayCluster 仪表盘。
+8. 查看构建产物。
+9. 调试业务代码并优化算子，然后重复第 5 步和第 6 步。
 
 ![VLA 数据管线整体流程](./images/pipeline-overview.png)
 
-# 操作步骤
+## 准备 ACK 集群并安装 KubeRay Operator
 
-## ACK 集群准备 + 托管 ack-kuberay 组件安装
+已有 ACK 集群时可以跳过创建集群一节，直接从安装 KubeRay Operator 组件开始。已有集群需要满足以下条件：
 
-如果已有可用的 ACK 集群，可跳过“创建 ACK 集群（可选）”，直接从“安装集群组件 Kuberay-Operator”开始。已有集群需满足以下条件：
-
-- 至少有一个可调度的 GPU 节点（RayJob 的 `gpu-worker` 申请 `nvidia.com/gpu: 1`），并为 Ray Head 和 Worker 预留足够的 CPU 与内存，具体规格见 [`rayjob.yaml.tpl`](./rayjob.yaml.tpl)。
+- 至少有一个可调度的 GPU 节点。本文的 RayJob 中，`gpu-worker` 申请 `nvidia.com/gpu: 1`，head 和 worker 还需要足够的 CPU 与内存，资源规格见 [`rayjob.yaml.tpl`](./rayjob.yaml.tpl)。
 - 已安装 `csi-plugin` 组件，用于挂载 OSS 存储卷。
-- 建议与 OSS Bucket、ACR 实例位于同一地域，以便使用内网 Endpoint。
+- 集群、OSS Bucket 和 ACR 实例位于同一地域，以便使用内网 Endpoint。
 
 ### 创建 ACK 集群（可选）
 
-仅在尚无 ACK 集群时执行本节。
+仅在还没有 ACK 集群时执行本节。
 
 #### 方式一：通过控制台创建
 
-按照[首次使用 ACK 快速入门](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/getting-started/quick-start-for-first-time-users)创建 ACK 托管版集群。生产环境建议选择 Pro 版，并提前规划地域、VPC、vSwitch、Service CIDR 和 Terway Pod vSwitch。
+按照[首次使用 ACK 快速入门](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/getting-started/quick-start-for-first-time-users)创建一个 ACK 托管版集群。生产环境建议选择 ACK 托管版 Pro 集群，并提前规划地域、VPC、交换机、Service CIDR 和 Terway Pod 交换机。
 
 #### 方式二：通过阿里云 CLI 创建
 
-使用前参考附录完成阿里云 CLI 配置。
+使用阿里云 CLI 之前，先按照[附录：配置阿里云 CLI](#附录配置阿里云-cli)完成配置。
 
-集群创建会产生 ACK、ECS、SLB、NAT 网关等资源费用。执行前请确认资源规格、网络规划、配额和账户余额。下面的模板创建 ACK 托管版 Pro 集群和一个 GPU 节点池；请先替换所有 `<...>` 占位符，并根据目标地域可用规格调整节点配置。
+> **重要：** 创建集群会产生 ACK、ECS、SLB、NAT 网关等资源费用。执行前先确认资源规格、网络规划、配额和账户余额。
 
-创建 `create-ack.json`：
+下面的模板创建一个 ACK 托管版 Pro 集群和一个 GPU 节点池。请替换所有 `<...>` 占位符，并按目标地域可用的规格调整节点配置。
+
+创建集群配置文件 `create-ack.json`：
 
 源文件：[`create-ack.json`](./create-ack.json)
 
@@ -145,21 +138,23 @@ export CLUSTER_ID="$(printf '%s' "${CREATE_RESULT}" | jq -r '.cluster_id')"
 aliyun cs GET "/clusters/${CLUSTER_ID}" --region "${REGION_ID}" | jq .
 ```
 
-模板默认关闭 API Server 公网访问，应在 VPC 内或通过 CloudShell 管理集群。如果确实需要从公网连接，可将 `endpoint_public_access` 改为 `true`，并按最小范围限制访问来源。完整字段和有效取值以 [CreateCluster API](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/developer-reference/create-a-cluster-2) 为准。
+> **说明：** 该模板默认关闭 API Server 的公网访问，请在 VPC 内或通过 CloudShell 管理集群。确实需要从公网连接时，把 `endpoint_public_access` 设置为 `true`，并将访问来源限制在最小范围。完整字段和有效取值以 [CreateCluster API](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/developer-reference/create-a-cluster-2) 为准。
 
-### 安装集群组件 Kuberay-Operator
+### 安装 KubeRay Operator 组件
 
-按照 [Ray on ACK 最佳实践](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/ray-cluster-best-practices/)在 ACK 控制台的组件管理页面安装托管版 Kuberay-Operator。该托管组件由 ACK 负责版本维护，并集成调度、弹性配额、Prometheus、SLS 和 OSS 等能力，因此本文不使用 Helm 安装开源版本替代它。如果集群已安装该组件，可跳过本节。
+按照 [Ray on ACK 最佳实践](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/ray-cluster-best-practices/)，在 ACK 控制台的组件管理页面安装托管版 KubeRay Operator。ACK 负责维护该托管组件，并已集成调度、弹性配额、Prometheus、SLS 和 OSS 能力，因此无需用 Helm 安装开源版本替代它。集群中已安装该组件时，跳过本节。
 
-### 获取集群 KubeConfig 并通过 kubectl 连接集群
+### 获取 kubeconfig 并用 kubectl 连接集群
 
 #### 方式一：通过控制台获取
 
-按照[获取集群 KubeConfig 并使用 kubectl 连接集群](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/obtain-the-kubeconfig-file-of-a-cluster-and-use-kubectl-to-connect-to-the-cluster)下载公网或内网 KubeConfig。
+按照[获取集群 KubeConfig 并使用 kubectl 连接集群](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/obtain-the-kubeconfig-file-of-a-cluster-and-use-kubectl-to-connect-to-the-cluster)下载公网访问或内网访问的 kubeconfig。
 
 #### 方式二：通过阿里云 CLI 获取
 
-新建集群时复用上一步导出的 `REGION_ID` 和 `CLUSTER_ID`；使用已有集群时，先将其替换为集群所在地域和集群 ID（可在 ACK 控制台集群列表中查看，或执行 `aliyun cs GET /api/v1/clusters --region <region-id>` 查询）。KubeConfig 包含集群访问凭据，不得提交到 Git 仓库或通过不安全渠道传递。
+新建集群时复用上一步导出的 `REGION_ID` 和 `CLUSTER_ID`。使用已有集群时，先把它们替换为集群所在地域和集群 ID，可以在 ACK 控制台的集群列表中查看，也可以执行 `aliyun cs GET /api/v1/clusters --region <region-id>` 查询。
+
+> **重要：** kubeconfig 包含集群访问凭据，不要提交到 Git 仓库，也不要通过不安全渠道传递。
 
 ```bash
 # 新建集群时已在上一步导出；使用已有集群时替换占位符
@@ -178,48 +173,47 @@ kubectl cluster-info
 kubectl get nodes
 ```
 
-请选择与执行环境网络连通的 KubeConfig：VPC 内使用内网连接，本地工作站需要集群已启用并安全配置 API Server 公网访问。
+选择与执行环境网络连通的 kubeconfig：在 VPC 内执行时使用内网访问；在本地工作站执行时，集群需要已开启并安全配置 API Server 公网访问。
 
-## 模型和数据集准备
+## 准备模型和数据集
 
-### 数据： 
+### 数据集
 
-**EgoDex** Test Set (16 GB)
+本示例使用 [EgoDex](https://github.com/apple-aiml-research/ml-egodex) 数据集的 Test Set，大小约 16 GB。
 
-[https://github.com/apple-aiml-research/ml-egodex](https://github.com/apple-aiml-research/ml-egodex)
+下载并解压后，把数据上传到输入 Bucket 根目录下的 `/egodex/data/test/`。
 
-下载并解压后，将数据上传至OSS  对应Bucket 根目录下 /egodex/data/test/ 
+### 模型
 
-### 模型：
-
-| mano/MANO\_LEFT.pkl | 4 MB | [MANO 官网](https://mano.is.tue.mpg.de/)（需注册，下载 `mano_v*_*.zip`后解压） |
+| 文件 | 大小 | 来源 |
 | --- | --- | --- |
-| mano/MANO\_RIGHT.pkl | 4 MB | [MANO 官网](https://mano.is.tue.mpg.de/)（需注册，下载 `mano_v*_*.zip`后解压） |
-| hawor/hawor.ckpt | 3.1 GB | [HuggingFace ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/checkpoints/hawor.ckpt) |
-| hawor/model\_config.yaml | 3 KB | [HuggingFace ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/model_config.yaml) |
-| hawor/detector.pt | 51 MB | [HuggingFace rolpotamias/WiLoR](https://huggingface.co/spaces/rolpotamias/WiLoR/resolve/main/pretrained_models/detector.pt) |
-| moge/model.pt | 1.3 GB | [HuggingFace Ruicheng/moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) |
+| `mano/MANO_LEFT.pkl` | 4 MB | [MANO 官网](https://mano.is.tue.mpg.de/)（需注册，下载 `mano_v*_*.zip` 后解压） |
+| `mano/MANO_RIGHT.pkl` | 4 MB | [MANO 官网](https://mano.is.tue.mpg.de/)（需注册，下载 `mano_v*_*.zip` 后解压） |
+| `hawor/hawor.ckpt` | 3.1 GB | [ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/checkpoints/hawor.ckpt) |
+| `hawor/model_config.yaml` | 3 KB | [ThunderVVV/HaWoR](https://huggingface.co/ThunderVVV/HaWoR/resolve/main/hawor/model_config.yaml) |
+| `hawor/detector.pt` | 51 MB | [rolpotamias/WiLoR](https://huggingface.co/spaces/rolpotamias/WiLoR/resolve/main/pretrained_models/detector.pt) |
+| `moge/model.pt` | 1.3 GB | [Ruicheng/moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) |
 
-模型文件上传至OSS 对应Bucket 根目录下/models/
+把表中的模型文件上传到同一 Bucket 根目录下的 `/models/`。
 
-### 数据上传 OSS 方式
+### 上传数据到 OSS
 
 #### 方式一：通过控制台上传
 
-先在本地解压 ZIP，然后：
+先在本地解压 ZIP 包，然后：
 
-1. 进入 OSS 控制台 → Bucket 列表 → 目标 Bucket → 文件列表。
-2. 单击“上传文件”。
-3. 将解压后的整个文件夹拖入上传区域。
-4. 确认目标目录后上传。控制台会保留文件夹结构，单个文件不能超过 5 GB。
+1. 登录 OSS 控制台，依次选择 **Bucket 列表** > 目标 Bucket > **文件列表**。
+2. 单击 **上传文件**。
+3. 把解压出的整个文件夹拖入上传区域。
+4. 确认目标目录后开始上传。控制台会保留目录结构，单个文件不得超过 5 GB。
 
-更多信息，请参见 [OSS 简单上传](https://help.aliyun.com/zh/oss/user-guide/simple-upload)。
+更多上传方式，请参见 [OSS 简单上传](https://help.aliyun.com/zh/oss/user-guide/simple-upload)。
 
 #### 方式二：通过阿里云 CLI 上传
 
-阿里云 CLI v3.0.304 及以上版本集成了 ossutil 2.0，可通过 `aliyun ossutil` 管理 Bucket 和 Object。下面使用公网 Endpoint 从本地上传；后续 ACK PV 挂载仍建议使用同地域内网 Endpoint。
+阿里云 CLI v3.0.304 及更高版本内置 ossutil 2.0，可以用 `aliyun ossutil` 管理 Bucket 和对象。下面的命令使用公网 Endpoint 从本地上传；后续为 ACK 挂载 OSS PV 时仍应使用同地域的内网 Endpoint。
 
-Bucket 名称在全球范围内唯一，请替换为你自己的名称。输入 Bucket 存放数据、模型和代码，输出 Bucket 存放作业结果；如 Bucket 已存在，可跳过对应的 `mb` 命令。
+Bucket 名称在全球范围内唯一，请替换为你自己的名称。输入 Bucket 存放数据、模型和代码，输出 Bucket 存放作业结果。Bucket 已存在时，跳过对应的 `mb` 命令。
 
 ```bash
 export REGION_ID="<region-id>"
@@ -259,9 +253,9 @@ aliyun ossutil ls "oss://${OSS_ROOT_BUCKET}/models/" \
   --recursive --region "${REGION_ID}" --endpoint "${OSS_PUBLIC_ENDPOINT}"
 ```
 
-`--update` 使重复执行时只上传源文件中较新的内容。不要在命令行中显式传入 `--access-key-id` 或 `--access-key-secret`，应复用已配置的安全身份 Profile。完整命令说明参见[使用阿里云 CLI 调用 ossutil 管理 OSS 资源](https://help.aliyun.com/zh/cli/use-alibaba-cloud-cli-to-manage-oss-data)。
+`--update` 让重复执行时只上传较新的源文件。不要在命令行中显式传入 `--access-key-id` 或 `--access-key-secret`，应复用已配置的身份 Profile。完整命令说明参见[使用阿里云 CLI 调用 ossutil 管理 OSS 资源](https://help.aliyun.com/zh/cli/use-alibaba-cloud-cli-to-manage-oss-data)。
 
-## Ray VLA 镜像构建
+## 构建 Ray VLA 镜像
 
 源文件：[`Dockerfile`](./Dockerfile)
 
@@ -296,7 +290,7 @@ RUN pip install --no-cache-dir "py-data-juicer==1.6.0"
 RUN pip install --no-cache-dir "ray[data,default]==2.56.0"
 RUN pip install --no-cache-dir --force-reinstall "setuptools==69.5.1"
 
-# 构建阶段提前确认 PyTorch 二进制已包含 Blackwell（sm_120）支持。
+# 构建阶段提前确认 PyTorch 二进制已包含 sm_120 架构支持。
 RUN python -c 'import torch; archs = torch._C._cuda_getArchFlags().split(); assert torch.version.cuda == "12.8", torch.version.cuda; assert "sm_120" in archs, archs'
 
 RUN git clone --depth 1 https://github.com/ThunderVVV/HaWoR.git /root/.cache/data_juicer/assets/HaWoR
@@ -336,7 +330,7 @@ RUN pip install --no-cache-dir \
 
 # 克隆 MegaSAM 并修改源码：
 #   - 将 .type() 替换为 .scalar_type()，以兼容新版 PyTorch
-#   - 增加 L20（8.9）、H20（9.0）和 Blackwell（12.0）CUDA 架构支持
+#   - 增加 8.9、9.0 和 12.0 三个 CUDA 架构的支持
 RUN git clone --recursive https://github.com/mega-sam/mega-sam.git /root/.cache/data_juicer/assets/mega-sam \
     && cd /root/.cache/data_juicer/assets/mega-sam \
     && sed -i 's/\.type()/\.scalar_type()/g' \
@@ -367,11 +361,11 @@ ENTRYPOINT ["python"]
 
 </details>
 
-镜像构建完成后，推送镜像到镜像仓库，建议推送至同地域 ACR 并记录内网镜像访问地址在创建 RayJob 时使用。
+构建完成后，把镜像推送到镜像仓库。建议推送到同地域的 ACR 实例，并记录内网镜像地址，供创建 RayJob 时使用。
 
 ### 通过阿里云 CLI 准备 ACR 并推送镜像
 
-以下示例使用已有的 ACR 企业版实例。实例创建暂不通过 CLI 完成；如果尚无实例，请先在 ACR 控制台创建。命名空间和仓库已存在时，可跳过相应创建命令。
+下面的示例使用已有的 ACR 企业版实例。ACR 实例暂不支持通过 CLI 创建，还没有实例时先在 ACR 控制台创建。命名空间和仓库已存在时，跳过对应的创建命令。
 
 ```bash
 export ACR_INSTANCE_ID="<acr-instance-id>"
@@ -405,11 +399,11 @@ docker build -t "${RAY_IMAGE}" .
 docker push "${RAY_IMAGE}"
 ```
 
-`GetAuthorizationToken` 返回的是短期凭证，只用于本次镜像推送。后续创建长期有效的 Kubernetes `imagePullSecret` 时，请使用 ACR 实例访问凭证或具备最小只读权限的专用 RAM 身份，不要把临时 Token 或个人凭证提交到仓库。ACK 集群拉取镜像时，`RAY_IMAGE` 应优先改为同地域的 ACR VPC 地址。
+`GetAuthorizationToken` 返回的是短期凭证，只用于本次镜像推送。创建长期使用的 Kubernetes `imagePullSecret` 时，使用 ACR 实例访问凭证或具备最小只读权限的专用 RAM 身份，不要把临时 Token 或个人凭证提交到仓库。ACK 集群拉取镜像时，优先把 `RAY_IMAGE` 改为同地域的 ACR 内网地址。
 
-## ACK 集群PV/PVC/Secret 准备
+## 准备 PV、PVC 和 Secret
 
-按实际情况调整init.sh中的环境变量，创建init.sh,fixed-resources.yaml.tpl
+创建 `init.sh` 和 `fixed-resources.yaml.tpl` 两个文件，并按实际情况修改 `init.sh` 中的环境变量。
 
 源文件：[`init.sh`](./init.sh)
 
@@ -651,7 +645,7 @@ spec:
 
 </details>
 
-在可访问ACK集群的唤醒下执行以下代码
+在可以访问 ACK 集群的环境中执行以下命令：
 
 ```bash
 source init.sh
@@ -659,9 +653,9 @@ envsubst < fixed-resources.yaml.tpl > fixed-resources.yaml
 kubectl apply -f fixed-resources.yaml
 ```
 
-## 基于 Ray Data + data juicer 的VLA 业务代码
+## 使用 Ray Data 和 Data-Juicer 实现 VLA 业务代码
 
-将 vla\_pipeline.py  video\_action\_captioning\_mapper.py 上传到OSS code 目录下，上传方式参考3.2.3
+把 `vla_pipeline.py` 和 `video_action_captioning_mapper.py` 上传到 OSS 的 `code` 目录，上传方式参见[上传数据到 OSS](#上传数据到-oss)。
 
 源文件：[`vla_pipeline.py`](./vla_pipeline.py)
 
@@ -1404,20 +1398,9 @@ class VideoActionCaptioningMapper(Mapper):
 
 </details>
 
-## 构建并提交RayJob CR
+## 构建并提交 RayJob
 
-使用3.4中已修改好的init.sh
-
-执行
-
-```bash
-source init.sh
-envsubst  < rayjob.yaml.tpl > rayjob.yaml
-kubectl apply -f  rayjob.yaml
-```
-
-
-创建 `rayjob.yaml.tpl`，内容如下：
+本节复用上一节配置好的 `init.sh`。先创建 `rayjob.yaml.tpl`：
 
 源文件：[`rayjob.yaml.tpl`](./rayjob.yaml.tpl)
 
@@ -1714,48 +1697,48 @@ spec:
 
 </details>
 
-##  RayJob /RayCluster dashboard 访问/可观测
+用 `init.sh` 中的环境变量渲染模板，然后提交 RayJob：
 
-### 安装并查看Ray集群监控
+```bash
+source init.sh
+envsubst < rayjob.yaml.tpl > rayjob.yaml
+kubectl apply -f rayjob.yaml
+```
 
-#### 安装ACK Ray监控组件
+## 访问和观测 RayJob 与 RayCluster 仪表盘
 
-1.  登陆阿里云**容器服务控制台**，在**集群列表**页面，单击目标集群名称，然后在左侧导航栏，选择**运维管理 > Prometheus 监控**。
+### 安装并查看 Ray 集群监控
 
-2.  单击右上角 **采集配置**，进入**云监控控制台 - 接入中心** 页面。
+#### 安装 ACK Ray 监控组件
 
-3.  在**接入管理 - 接入配置**子页面中，单击**新增接入**
+1. 登录**容器服务 ACK 控制台**，在**集群列表**页面单击目标集群名称，然后在左侧导航栏选择**运维管理** > **Prometheus 监控**。
+2. 单击右上角的 **采集配置**，进入**云监控控制台**的**接入中心**页面。
+3. 在**接入管理** > **接入配置**子页面，单击 **新增接入**。
+4. 选择 **ACK Ray 可观测** 监控组件，按需选择要安装的接入配置：
 
-4.  选择 **ACK Ray 可观测** 监控组件，根据实际需求，选择要安装的接入配置：
+    1. **Ray 集群**：采集所有 RayCluster 暴露的监控指标，并安装 Ray Cluster 监控大盘。
 
-    1.  Ray集群：采集所有RayCluster暴露的监控指标，并安装Ray Cluster监控大盘。
+    2. **ACK KubeRay**：采集 KubeRay Operator 组件暴露的监控指标，并安装 KubeRay Operator 监控大盘。
 
-    2.  ACK KubeRay：采集KubeRay Operator组件暴露的监控指标，并安装KubeRay Operator监控大盘。
-
-5.  点击开始接入，并等待接入完成。
-
+5. 单击开始接入，等待接入完成。
 
 #### 查看作业运行状态
 
-[https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard?spm=5176.28197681.console-base\_help.dexternal.433a725433dJUs&scm=20140722.S\_help%40%40%E6%96%87%E6%A1%A3%40%402703503.S\_BB1%40bl%2BBB2%40bl%2BRQW%40ag0%2Bos0.ID\_2703503-RL\_RayDashboard-LOC\_console~UND~help-OR\_ser-PAR1\_0bc1e96217899130676447624e7acf-V\_4-P0\_0-P1\_0: https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard?spm=5176.28197681.console-base\_help.dexternal.433a725433dJUs&scm=20140722.S\_help%40%40%E6%96%87%E6%A1%A3%40%402703503.S\_BB1%40bl%2BBB2%40bl%2BRQW%40ag0%2Bos0.ID\_2703503-RL\_RayDashboard-LOC\_console~UND~help-OR\_ser-PAR1\_0bc1e96217899130676447624e7acf-V\_4-P0\_0-P1\_0](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard?spm=5176.28197681.console-base_help.dexternal.433a725433dJUs&scm=20140722.S_help%40%40%E6%96%87%E6%A1%A3%40%402703503.S_BB1%40bl%2BBB2%40bl%2BRQW%40ag0%2Bos0.ID_2703503-RL_RayDashboard-LOC_console~UND~help-OR_ser-PAR1_0bc1e96217899130676447624e7acf-V_4-P0_0-P1_0)
-
-ACK Ray为用户暴露Ray Dashboard，用户可以通过Ray Dashboard查看作业的实时和历史运行状态。
+ACK Ray 会暴露 Ray Dashboard，你可以在其中查看作业的实时运行状态和历史记录。从本地访问 Ray Dashboard 的步骤参见[在本地访问 Ray Dashboard](https://help.aliyun.com/zh/ack/cloud-native-ai-suite/use-cases/local-access-ray-dashboard)。
 
 ![Ray Dashboard 作业状态](./images/ray-dashboard.png)
 
-### 查看ACK Ray监控大盘
+### 查看 ACK Ray 监控大盘
 
-安装ACK Ray监控组件后，可在阿里云容器服务控制台集群名称页的 **运维管理 > Prometheus 监控 >** **AI / 大数据** 下查看ACK Ray可观测组件安装的监控大盘。
+安装 ACK Ray 监控组件后，在**容器服务 ACK 控制台**的目标集群页面选择 **运维管理** > **Prometheus 监控** > **AI / 大数据**，即可查看 ACK Ray 可观测组件安装的监控大盘。
 
 ![ACK Ray 监控大盘](./images/ray-monitoring.png)
 
-## 构建产物查看
+## 查看构建产物
 
-数据输出格式为 LeRobot
+输出的数据集使用 [LeRobot](https://github.com/huggingface/lerobot) 格式。
 
-[https://github.com/huggingface/lerobot](https://github.com/huggingface/lerobot)
-
-可以访问oss，检查构建产物或通过以下方式检查
+你可以直接访问 OSS 查看构建产物，也可以在集群内部署一个查看环境：
 
 ```bash
 source init.sh
@@ -1824,7 +1807,7 @@ spec:
 
 </details>
 
-上传vis\_hand\_action\_demo.py到OSS，进入inspect-deployment容器内，执行命令
+把 `vis_hand_action_demo.py` 上传到 OSS，进入 `inspect-deployment` 容器，然后执行：
 
 ```bash
 python vis_hand_action_demo.py  --model_root /data/oss/models --data_path /xxx/xxx.parquet   --save_dir /xxx/xxx
@@ -2830,9 +2813,16 @@ if __name__ == "__main__":
 
 </details>
 
-## 业务代码调试 算子优化，重新走 3.5 流程
+## 调试业务代码并优化算子
 
-# 附录：供 AI 使用的阿里云 CLI 配置
+需要调整业务代码或优化算子性能时，修改 `vla_pipeline.py` 或 `video_action_captioning_mapper.py`，把修改后的文件重新上传到 OSS 的 `code` 目录，然后重新提交 RayJob，步骤见[构建并提交 RayJob](#构建并提交-rayjob)。
+
+## 后续步骤
+
+- [运行基础 Ray Job](../../1-user-guide/2-run-a-basic-ray-job/README_ZH.md)：向已有 RayCluster 提交任务，或使用 RayJob 创建任务专属集群。
+- [使用 Ray Data 读取 OSS 数据](../../1-user-guide/3-ray-data-with-oss/README_ZH.md)：在 RayJob 中通过 S3 兼容接口读写 OSS。
+
+## 附录：配置阿里云 CLI
 
 使用 [阿里云 CLI](https://github.com/aliyun/aliyun-cli) 执行 ACK、OSS、ACR 等命令前，请先完成以下配置。相关命令还会使用 `jq`、`kubectl` 和 Docker。
 
@@ -2849,4 +2839,4 @@ aliyun configure switch --profile vla-demo
 aliyun configure list
 ```
 
-如需在 CI 或无人值守环境中执行，请优先使用 STS、RAM Role、OIDC 等临时身份方式。不要把 AccessKey、密码或 Token 写入本文、脚本或 Git 仓库。调用 API 前还需确保目标云产品已开通，并为当前身份授予所需的最小权限。
+> **重要：** 在 CI 或无人值守环境中，优先使用 STS、RAM Role、OIDC 等临时身份方式。不要把 AccessKey、密码或 Token 写入文档、脚本或 Git 仓库。调用 API 前，确认目标云产品已开通，并为当前身份授予最小权限。
