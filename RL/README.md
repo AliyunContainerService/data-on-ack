@@ -18,15 +18,22 @@ covered in the run guide. Each guide ships an English `README.md` and a Chinese 
 
 ### RolloutServer
 
-A dedicated guide series for the rollout control plane (`kube-rl`):
+#### Deployment and trajectory management
 
 | # | Guide | Problem it solves |
 |---|-------|-------------------|
 | 3 | [Manage trajectories with RolloutServer](2-advanced/3-rolloutserver-trajectory-management/README.md) | Deploy a rollout control plane: run trials with fault tolerance/quota, persist trajectories, serve RL training data |
-| 4 | [Support tens of thousands of concurrent rollouts](2-advanced/4-rolloutserver-high-concurrency/README.md) | Scale RolloutServer to 10k–50k concurrent rollouts: architecture, deployment modes, quota/scheduler/storage tuning, sandbox capacity, verification |
-| 5 | [Serve Evaluation and RL on one RolloutServer](2-advanced/5-rolloutserver-eval-rl/README.md) | Share one server between evaluation and RL: per-request model endpoints/credentials, provider Secret injection, Backend/Queue isolation |
-| 6 | [Task management](2-advanced/6-rolloutserver-task-management/README.md) | Full job/run/trial lifecycle: submit, query, cancel, retry, dataset batches, Viewer queries, SDK usage and pitfalls |
-| 7 | [Token management](2-advanced/7-rolloutserver-token-management/README.md) | API authentication: regular/admin tokens, Secret injection, smooth multi-token rotation, batch controller auth |
+| 3a | [Rollout Server configuration and use](2-advanced/3-rolloutserver-trajectory-management/USAGE.md) | ACK Helm, E2B or SandboxSet, concurrency, and archiving |
+| 4 | [Post-process trajectories with Rollout Server and RayCluster](2-advanced/4-rolloutserver-ray-trajectory-postprocessing/README.md) | Connect completion callbacks to Ray Serve, analyze trajectories with Bailian, and persist analysis to OSS |
+
+#### Scaling and operations
+
+| # | Guide | Problem it solves |
+|---|-------|-------------------|
+| 6 | [Support tens of thousands of concurrent rollouts](2-advanced/6-rolloutserver-high-concurrency/README.md) | Scale RolloutServer to 10k–50k concurrent rollouts: architecture, deployment modes, quota/scheduler/storage tuning, sandbox capacity, verification |
+| 7 | [Serve Evaluation and RL on one RolloutServer](2-advanced/7-rolloutserver-eval-rl/README.md) | Share one server between evaluation and RL: per-request model endpoints/credentials, provider Secret injection, Backend/Queue isolation |
+| 8 | [Task management](2-advanced/8-rolloutserver-task-management/README.md) | Full job/run/trial lifecycle: submit, query, cancel, retry, dataset batches, Viewer queries, SDK usage and pitfalls |
+| 9 | [Token management](2-advanced/9-rolloutserver-token-management/README.md) | API authentication: regular/admin tokens, Secret injection, smooth multi-token rotation, batch controller auth |
 
 ### Other topics
 

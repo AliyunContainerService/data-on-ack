@@ -5,8 +5,13 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "ray/**"
-      - "scripts/**"
+      - "src/**"
+      - "static/**"
+      - "docusaurus.config.ts"
+      - "sidebars.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -27,22 +32,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
 
-      - name: Generate ray docs
-        run: bash scripts/generate-ray-docs.sh
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Build with Jekyll
-        uses: actions/jekyll-build-pages@v1
-        with:
-          source: ./docs
-          destination: ./_site
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Build Docusaurus site
+        run: npm run build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./build
 
   deploy:
     environment:

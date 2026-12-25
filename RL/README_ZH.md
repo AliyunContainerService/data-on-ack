@@ -17,15 +17,22 @@ rollout 管控面。示例采用 **slime + harbor** 技术栈（见
 
 ### RolloutServer
 
-rollout 管控面（`kube-rl`）的专门指南系列：
+#### 部署与轨迹管理
 
 | # | 指南 | 解决的问题 |
 |---|------|-----------|
 | 3 | [用 RolloutServer 管理轨迹](2-advanced/3-rolloutserver-trajectory-management/README_ZH.md) | 部署 rollout 管控面：带容错/配额地运行 trial、持久化轨迹、提供 RL 训练数据 |
-| 4 | [支持数万 Rollout 并发](2-advanced/4-rolloutserver-high-concurrency/README_ZH.md) | 将 RolloutServer 扩展到 1 万–5 万并发：分布式架构、部署模式、配额/调度器/存储调优、沙箱容量、验证方法 |
-| 5 | [RolloutServer 同时支持 Evaluation 和 ReinforceLearning](2-advanced/5-rolloutserver-eval-rl/README_ZH.md) | 一个 Server 同时服务评测与 RL：模型端点/凭据按请求配置、供应商 Secret 注入、Backend/Queue 隔离 |
-| 6 | [任务管理](2-advanced/6-rolloutserver-task-management/README_ZH.md) | job/run/trial 全生命周期：提交、查询、取消、重试、数据集批量、Viewer 查询、SDK 用法与注意事项 |
-| 7 | [Token 管理](2-advanced/7-rolloutserver-token-management/README_ZH.md) | API 鉴权：普通/admin token、Secret 注入、多 token 平滑轮换、batch controller 独立鉴权 |
+| 3a | [Rollout Server 使用与配置](2-advanced/3-rolloutserver-trajectory-management/USAGE_ZH.md) | ACK Helm、E2B 协议或 SandboxSet、并发和归档配置 |
+| 4 | [用 Rollout Server 和 RayCluster 协作处理轨迹](2-advanced/4-rolloutserver-ray-trajectory-postprocessing/README_ZH.md) | 将完成回调接入 Ray Serve，调用百炼分析轨迹，并把分析结果写入 OSS |
+
+#### 扩展与运维
+
+| # | 指南 | 解决的问题 |
+|---|------|-----------|
+| 6 | [支持数万 Rollout 并发](2-advanced/6-rolloutserver-high-concurrency/README_ZH.md) | 将 RolloutServer 扩展到 1 万–5 万并发：分布式架构、部署模式、配额/调度器/存储调优、沙箱容量、验证方法 |
+| 7 | [RolloutServer 同时支持 Evaluation 和 ReinforceLearning](2-advanced/7-rolloutserver-eval-rl/README_ZH.md) | 一个 Server 同时服务评测与 RL：模型端点/凭据按请求配置、供应商 Secret 注入、Backend/Queue 隔离 |
+| 8 | [任务管理](2-advanced/8-rolloutserver-task-management/README_ZH.md) | job/run/trial 全生命周期：提交、查询、取消、重试、数据集批量、Viewer 查询、SDK 用法与注意事项 |
+| 9 | [Token 管理](2-advanced/9-rolloutserver-token-management/README_ZH.md) | API 鉴权：普通/admin token、Secret 注入、多 token 平滑轮换、batch controller 独立鉴权 |
 
 ### 其他主题
 

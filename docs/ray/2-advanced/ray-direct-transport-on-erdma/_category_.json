@@ -1,0 +1,8 @@
+{
+  "label": "Ray Direct Transport 与 eRDMA",
+  "position": 6,
+  "link": {
+    "type": "doc",
+    "id": "ray/advanced/ray-direct-transport-on-erdma/index"
+  }
+}

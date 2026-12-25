@@ -1,0 +1,8 @@
+{
+  "label": "Ray 高级实践",
+  "position": 2,
+  "link": {
+    "type": "doc",
+    "id": "ray/advanced/index"
+  }
+}
