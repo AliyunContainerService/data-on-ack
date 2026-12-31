@@ -1,0 +1,8 @@
+{
+  "label": "Ray 端到端示例",
+  "position": 3,
+  "link": {
+    "type": "doc",
+    "id": "ray/e2e-examples/index"
+  }
+}

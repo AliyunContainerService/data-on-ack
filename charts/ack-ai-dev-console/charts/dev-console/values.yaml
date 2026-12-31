@@ -1,0 +1,99 @@
+# Default values for ai-dev-console.
+
+replicaCount: 1
+
+image:
+  repository: registry-cn-hangzhou.ack.aliyuncs.com/acs/ai-dev-console
+  tag: "v3.2.0"
+  pullPolicy: IfNotPresent
+  commitAgentImageName: registry-cn-hangzhou.ack.aliyuncs.com/acs/commit-agent
+  commitAgentImageTag: v0.2.0
+
+resources:
+  limits:
+    cpu: 2000m
+    memory: 500Mi
+  requests:
+    cpu: 500m
+    memory: 100Mi
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ai-dev-console
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+securityContext:
+  capabilities:
+    drop:
+    - ALL
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+
+service:
+  type: ClusterIP
+  port: 80
+  containerPort: 9090
+
+console:
+  intlAccount: "false"
+  adminUid: ""
+  credentialMode: "static"
+  # Set to true to create RAM OAuth2 Web App on startup
+  createWebApp: true
+  ingress:
+    enabled: true
+    annotations:
+      kubernetes.io/ingress.class: nginx
+    hosts:
+    - host: ai-dev-console.local
+      paths:
+      - /
+    tls: []
+  # RRSA credential (alternative to AK/SK)
+  rrsa:
+    oidcProviderArn: ""
+    oidcTokenFile: "/var/run/secrets/tokens/oidc-token"
+    # RAM role ARN to assume (required for rrsa mode), e.g. acs:ram::<UID>:role/<role-name>
+    roleArn: ""
+
+# Authentication and session configuration
+auth:
+  # 认证模式:
+  #   none (默认)   - 免登录，开箱即用（仅限内网/PoC，生产请改 aliyun/custom）
+  #   aliyun        - 阿里云 RAM OAuth2 SSO 登录
+  #   custom        - 接入客户自定义用户系统，信任上游网关注入的身份请求头
+  mode: "none"
+  # custom 模式配置 (mode=custom 时生效)
+  custom:
+    # 上游网关注入的用户名请求头
+    userHeader: "X-Forwarded-User"
+    # 上游网关注入的用户组请求头 (逗号分隔，可选)
+    groupsHeader: "X-Forwarded-Groups"
+    # 授予 admin 角色的用户列表 (逗号分隔)
+    adminUsers: ""
+    # 授予 admin 角色的用户组列表 (逗号分隔)
+    adminGroups: ""
+    # 未认证浏览器请求的重定向地址，如企业 SSO 登录页 (可选)
+    loginUrl: ""
+  # none 模式下列表接口使用的命名空间范围 (逗号分隔)
+  noneNamespaces: "default,default-group,kube-ai"
+  # Name of an existing Secret containing 'sessionSecret' key.
+  # Create with: kubectl create secret generic ai-dev-console-auth --from-literal=sessionSecret=$(openssl rand -hex 32) -n kube-ai
+  existingSecret: ""
+  secureCookie: false
+  oauthSigninURL: ""
+  oauthTokenURL: ""
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

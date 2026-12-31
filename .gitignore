@@ -1,0 +1,81 @@
+*.swp
+*.swo
+*~
+
+# IDEs
+.idea
+.vscode
+.qoder
+*.sublime-workspace
+*.sublime-project
+*.code-workspace
+
+# macOS
+.DS_Store
+
+# OS generated files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Dependencies
+node_modules/
+vendor/
+.docusaurus/
+build/
+
+# Agent intermediate files / work briefs (contain sensitive cluster info)
+briefs/
+*.brief.md
+.task/
+.agent/
+.claude/
+.opencode/
+
+# Java
+*.class
+target/
+
+dist/
+
+# Local Jekyll build output (CI builds and deploys it)
+docs/_site/
+
+ai-dashboard/frontend/tests/**/coverage/
+ai-dashboard/frontend/*.suo
+ai-dashboard/frontend/*.ntvs*
+ai-dashboard/frontend/*.njsproj
+ai-dashboard/frontend/*.sln
+ai-dashboard/backend/src/main/resources/static/static/
+ai-dev-console/console/frontend/src/.umi/
+commit-agent/bin/
+**/.git-commit
+
+add_head.py
+
+# Compiled Go binaries
+server
+ai-dev-console/server
+ai-dashboard/server
+# ...but keep the Go source entry points under cmd/server/
+!**/cmd/server/
+
+# Secrets / credentials (never commit)
+*.pem
+*.key
+*.crt
+kubeconfig*
+kube-configs/
+*.env.local
+
+# Compiled python cache files
+__pycache__
+
+# vfio-device-plugin 本地构建产物
+vfio-device-plugin/bin/

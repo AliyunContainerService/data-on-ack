@@ -1,0 +1,4 @@
+bin/
+vfio-dp
+# go build ./... 在本目录直接产出的二进制（与组件同名）
+vfio-device-plugin

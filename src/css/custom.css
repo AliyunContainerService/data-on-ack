@@ -1,0 +1,44 @@
+:root {
+  --ifm-color-primary: #1268e8;
+  --ifm-color-primary-dark: #0f5ed2;
+  --ifm-color-primary-darker: #0e59c6;
+  --ifm-color-primary-darkest: #0c49a3;
+  --ifm-color-primary-light: #2d79eb;
+  --ifm-color-primary-lighter: #3a82ed;
+  --ifm-color-primary-lightest: #659df1;
+  --ifm-font-family-base: "Avenir Next", "Noto Sans SC", sans-serif;
+  --ifm-heading-font-family: "Avenir Next", "Noto Sans SC", sans-serif;
+  --ifm-code-font-size: 92%;
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #65a7ff;
+  --ifm-background-color: #07111f;
+}
+
+.navbar {
+  border-bottom: 1px solid rgba(24, 55, 88, 0.1);
+  background: var(--ifm-navbar-background-color);
+  box-shadow: none;
+  backdrop-filter: blur(18px);
+}
+
+[data-theme='dark'] .navbar {
+  border-bottom-color: rgba(150, 177, 207, 0.18);
+}
+
+.navbar__title {
+  letter-spacing: -0.02em;
+  font-weight: 650;
+}
+
+.navbar__link {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.theme-doc-markdown img {
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(26, 57, 94, 0.08);
+}

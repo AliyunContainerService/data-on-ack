@@ -1,0 +1,37 @@
+# 最小使用示例：向调度器申请 1 张直通卡，验证 Allocate 注入了哪些设备节点。
+# 这不是虚拟机负载，只用来确认「资源能申请到、设备节点到位、Pod 无需特权」。
+# 换成您自己的 KVM/虚拟机镜像时，把 image 与 command 替换掉即可，资源与设备写法不变。
+#
+# 用法：
+#   kubectl -n <NAMESPACE> apply -f examples/pod-request-gpu.yaml
+#   kubectl -n <NAMESPACE> logs vfio-dp-smoke
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vfio-dp-smoke
+  namespace: <NAMESPACE>
+spec:
+  nodeSelector: {vfio-dp: enabled}
+  restartPolicy: Never
+  containers:
+  - name: check
+    image: <YOUR_IMAGE>          # 任意带 shell 的镜像，例如 alpine:3.20
+    command: ["/bin/sh", "-c"]
+    args:
+    - |
+      echo "== 注入的设备节点 =="
+      ls -l /dev/kvm /dev/vfio/vfio /dev/vfio/[0-9]* 2>&1
+      echo "== Allocate 注入的环境变量 =="
+      echo "GPU_BDF=${GPU_BDF:-<未注入>}            # 分到的卡地址，多卡用逗号分隔"
+      echo "VFIO_GROUPS=${VFIO_GROUPS:-<未注入>}    # 对应的 IOMMU group 号"
+      echo "GPU_COUNT=${GPU_COUNT:-<未注入>}"
+      echo "NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-<未注入>}  # 固定 void，关闭 NVIDIA 容器运行时的自动注入"
+      sleep 3600
+    securityContext:
+      privileged: false          # 关键：不需要特权容器
+      allowPrivilegeEscalation: false
+    resources:
+      limits:
+        vfio-dp/gpu: 1           # 申请几张就写几；多卡时 Allocate 原子校验，任一卡不可用则整体失败
+      requests:
+        vfio-dp/gpu: 1
